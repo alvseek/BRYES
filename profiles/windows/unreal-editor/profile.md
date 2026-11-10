@@ -49,6 +49,10 @@ The Unreal Editor running on the Windows desktop. Inherits `profiles/windows/pro
   pin measured on a zoomed crop, then confirm the wire appeared rather than trusting the drag.
 - Choose a Details value: click the centre of the field, not its label, then click the row in
   the list that opens. Measured: clicking the empty space left of a combo does nothing at all.
+- Expand a collapsed row in Details (a struct, an array, a magnitude block such as `Set By
+  Caller Magnitude`): double-click the row, or single-click exactly on the small triangle at its
+  left. A single click anywhere else on the row only selects it and nothing visibly changes, so
+  repeating that click never opens it. A 2026-11-10 run spent an hour failing this six times.
 - Compile with the toolbar's Compile button. Its tooltip reads `Good to go` after a clean
   compile, and `Dirty, needs to be recompiled` once the graph changes again.
 - Save with `Ctrl+S`. The status bar at the bottom right reports how many assets are unsaved.
