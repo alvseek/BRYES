@@ -1,7 +1,7 @@
 ---
 project: BRYES
 title: Backlog — Tech Debts & Next Steps
-updated: 2026-07-16
+updated: 2026-12-25
 ---
 
 # BRYES — Backlog
@@ -12,6 +12,10 @@ in [../roadmap.md](../../roadmap.md); this is the finer-grained "what's left rig
 
 ## Next steps (do these next)
 
+- [ ] **Live orchestrator on the Windows Bridge** (direction set 2026-12-25): any agent can run it, with
+      no model API key. To be planned, in this proposed order: reliable focus and an honest `/health`;
+      stop and task lock; reading controls through UI Automation; the orchestrator procedure; voice.
+      Context: [bryes-live-orchestrator.md](../../.agents/session/bryes-live-orchestrator.md).
 - [x] **TEST the shipped structured-output work live** ✅ **DONE (2026-07-17)** — and it paid off: the
       test exposed that **qwen (the then-primary) had been `400`-ing on EVERY decide since ADR-005 landed**,
       silently masked by the fallback (a documented Qwen thinking-mode + structured-output bug). Fixed by
@@ -64,6 +68,12 @@ in [../roadmap.md](../../roadmap.md); this is the finer-grained "what's left rig
 
 ## Tech debts (known gaps / risks)
 
+- **The Bridge often cannot bring a window forward** (measured 2026-12-25): 409 while Calculator or Edge
+  was in front. It refuses to act rather than hit the wrong window. Cause not found.
+- **Bridge `/health` says OK when input cannot work**: `pyautogui` was missing from Python 3.14 and every
+  action returned 500.
+- **The Bridge has no stop and no task-level lock**: a running batch or `delay` cannot be cancelled, and
+  the lock covers one request only.
 - **Model-fallback UNEXERCISED live** — `decide()`'s `deepseek-v4-flash`→`gemini-2.5-flash-lite`
   last-attempt escape ([ADR-005](../adr/2026-07-16-structured-output-standard.md)) is wired + probe-verified
   (gemini 3/3 under json_schema) but has never actually *fired* in a run — deepseek carried the live

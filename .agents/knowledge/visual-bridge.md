@@ -89,18 +89,39 @@ On 2026-10-30 the changes shipped as `9ce452b` (delay and JSON client) and `dd68
 `/health` answered `ok:true`, and a no-input invalid-mapping request returned the new
 `mapping.scale must be a finite positive number` refusal, proving the updated route is loaded.
 Model-free Bridge/client suites and installer fixtures passed. Live action testing was declined;
-Ruff is unavailable in the current Python environment. Next session is explicitly for bringing
-the desktop procedures and globally installed copies into line with these contracts.
+Ruff is unavailable in the current Python environment.
+The desktop procedure was aligned with these contracts on 2026-10-31, and the globally
+installed files became pointers to it on 2026-11-02.
 
 Capture IDs and retained screenshots/mappings were rejected as unnecessary, not deferred.
 Extra Eyes endpoints (`describe`, `box`, `diff`) remain deferred. Do not resurrect either as
-the automatic next task; the requested follow-up is procedure alignment.
+the automatic next task. The current direction is in
+[bryes-live-orchestrator.md](../session/bryes-live-orchestrator.md).
 
 Plain screenshots do not raise the window; focused POST captures do so through a gated hover.
 Both capture what is visible on the selected monitor.
 Each scaled request captures afresh. Only the scaled routes carry mapping headers, not the
 plain screenshot route. A viewer may resize the returned image again; undo that resizing
 before applying the Bridge mapping. Input success is not proof of application success.
+
+## Live run, 2026-12-25
+
+First live run of the batch, delay and mapping contract, on throwaway windows. One run each.
+
+- **Speed**: 11 clicks in one batch took 1.15 s; a click, 40 typed characters and a click 0.8 s;
+  a four-field web form with a dropdown 1.8 s, plus 0.26 s to submit.
+- **Works**: batches, `delay`, title and handle targeting, and `mapping` with a crop's origin at scale 1.
+  The note file and the form server confirmed the results. The sum was not independently confirmed.
+- **Focus is unreliable**: raising a window failed with 409 after three attempts while Calculator
+  or Edge was in front, even with the thread-input attach in `_raise_window`. Minimizing the front
+  window sometimes helped. The refusal is correct; the raise is the bug. Cause not found.
+- **`/health` proves only that the server answers**: with `pyautogui` missing it still said
+  `ok:true` while every focused capture and action returned 500. Install `requirements.txt`
+  into the Python that runs the Bridge.
+- **No stop**: a running batch, including a long `delay`, cannot be cancelled, and the lock
+  covers one request, not a task.
+- **Safe test windows**: do not open Notepad, which can restore the user's unsaved tabs. Open Edge
+  with `--inprivate --disable-sync`, because a fresh profile can sign into the Windows account.
 
 ## Finding the current implementation and memory
 
