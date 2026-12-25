@@ -1,7 +1,7 @@
 # docs/ — what lives where
 
-One folder per kind of document. The [orientation map](orientation-map.md) indexes the
-artifacts themselves; this file says where a new one belongs.
+One folder per kind of document. The [context index](context-index.md) lists
+the main documents; this file says where a new one belongs.
 
 | Folder | Holds |
 |---|---|
@@ -14,9 +14,7 @@ artifacts themselves; this file says where a new one belongs.
 | [`procedures/`](procedures/) | Step-by-step operator procedures, also served as skills. |
 | [`adr/`](adr/) | Architecture Decision Records, append-only. |
 
-[`context-index.md`](context-index.md) and [`orientation-map.md`](orientation-map.md) stay at
-this level because the context and map loaders name those exact paths.
+[`context-index.md`](context-index.md) stays at this level as the entry point to the folders.
 
-Moving a document means rewriting every live reference, and leaving `.agents/session/` alone
-because it is the append-only record. The traps that make a docs move look finished while its
-links are broken are written down in [.agents/knowledge/docs-layout.md](../.agents/knowledge/docs-layout.md).
+Moving a document means rewriting every live reference to it, in prose and code spans as well as
+in links. Check that every relative link still resolves before committing.

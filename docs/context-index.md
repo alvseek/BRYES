@@ -1,14 +1,13 @@
 ---
 project: BRYES
 title: Context Index
-updated: 2026-11-02
+updated: 2026-12-25
 ---
 
 # BRYES Project Context
 
-Structural context for BRYES, localized into this repo alongside the orientation
-map (`orientation-map.md`). Universal facts every agent on BRYES should know —
-load on relevance.
+Index of the structural documentation for BRYES, plus the quick facts every agent
+working here should know. Load on relevance.
 
 | File | Description | Tags |
 |---|---|---|

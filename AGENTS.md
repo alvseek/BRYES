@@ -11,10 +11,6 @@ computer-use agent: screenshot → decide → click).
 - **Prove each piece live before chaining** — this project is built empirically, phase by
   phase from `roadmap.md`.
 
-## Agent Orientation
-This repo maintains a structured orientation map at `docs/orientation-map.md`.
-Load it before starting work for architecture and navigation context.
-
 ## Procedures
 
 Two project procedures live in `docs/procedures/`, each also served as a skill:
@@ -29,8 +25,3 @@ To use both from another project, install them globally: `setup-scripts\setup-al
 (Claude Code commands) or `setup-scripts\setup-all-opencode.bat` (OpenCode skills). The installed
 file is a pointer to `docs/procedures/`, so an edit needs no reinstall; re-run the installer only
 when a procedure is added or renamed, or when this clone moves.
-
-## Agent Memory
-Fleet-authored work-product for this project lives in `.agents/` — session history
-(`.agents/session/`) and project knowledge (`.agents/knowledge/`). Any agent working here
-can read and extend it. See [.agents/README.md](.agents/README.md).

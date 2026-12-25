@@ -15,7 +15,7 @@ in [../roadmap.md](../../roadmap.md); this is the finer-grained "what's left rig
 - [ ] **Live orchestrator on the Windows Bridge** (direction set 2026-12-25): any agent can run it, with
       no model API key. To be planned, in this proposed order: reliable focus and an honest `/health`;
       stop and task lock; reading controls through UI Automation; the orchestrator procedure; voice.
-      Context: [bryes-live-orchestrator.md](../../.agents/session/bryes-live-orchestrator.md).
+      Context: the `bryes-live-orchestrator` session record in the agents' central memory.
 - [x] **TEST the shipped structured-output work live** ✅ **DONE (2026-07-17)** — and it paid off: the
       test exposed that **qwen (the then-primary) had been `400`-ing on EVERY decide since ADR-005 landed**,
       silently masked by the fallback (a documented Qwen thinking-mode + structured-output bug). Fixed by
