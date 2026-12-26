@@ -11,8 +11,8 @@ tags: [computer-use-agent, vision, shell, effector-tiers, openrouter, docker, ui
 clicking/typing through vision, or running a command **directly via a shell channel** when
 the task suits the command line. The perception→action loop, built
 phase-by-phase from a `roadmap.md` Alvi hands over one phase at a time.
-GitHub: **github.com/alvseek/BRYES** (remote named `alvseek`, commit identity
-`alvseek`). Local: `c:\Work\IM\BRYES`. Windows + Docker Desktop (WSL2).
+GitHub: **github.com/alvseek/BRYES** (remote `origin`, commit identity
+`alvseek`), checked out as the `BRYES/` submodule of agent-memory-environment. Windows + Docker Desktop (WSL2).
 
 ## The four pieces (all talk over HTTP; none runs inside another)
 

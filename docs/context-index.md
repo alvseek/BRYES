@@ -19,7 +19,7 @@ working here should know. Load on relevance.
 | [quality-standard.md](standards/quality-standard.md) | The project quality standard (9 dimensions, discovered from code). Dimension 9's headline: **formats are enforced by our schema + validation, not the AI** — LLM JSON via Pydantic + `response_format: json_schema` + our validation ([ADR-005](adr/2026-07-16-structured-output-standard.md)). Used by `/analyze-code-quality`. | quality, standard, structured-output, conventions, ruff |
 
 ## Quick facts
-- **Repo:** github.com/alvseek/BRYES · local `c:\Work\IM\BRYES` · remote `alvseek`, commit identity `alvseek`.
+- **Repo:** github.com/alvseek/BRYES · checked out as the `BRYES/` submodule of [agent-memory-environment](https://github.com/alvseek/agent-memory-environment) · remote `origin`, commit identity `alvseek`.
 - **Secret:** `OPENROUTER_API_KEY` in gitignored `.env` (one key = Eyes + Brain). Never commit it.
 - **Run the Screen:** `cd screen && docker compose up -d` → API `:8000`, live view `:6080/vnc.html`.
 - **Run the Task API ([ADR-008](adr/2026-07-19-task-invocation-api.md)):** `python api/server.py` → `http://127.0.0.1:8100` (localhost only). `POST /tasks {goal, device?, profile?, max_steps?}` → `{task_id}`; `GET /tasks/<id>` → `{status, steps, result}` (result carries the findings ledger). Async + single-flight (`409` when busy); wraps `run()` (native brain drives). Give BRYES a task over HTTP instead of a script; MCP adapter later. See [api/README.md](../api/README.md).
