@@ -201,6 +201,94 @@ def test_cli_error_exit():
     print("PASS: CLI prints HTTP error and returns failure")
 
 
+def test_shared_control_commands():
+    """Every command against the real routes, with the server's fakes behind them."""
+    from test_bridge import shared
+
+    app_client, device, hands = shared(controls_reader=lambda *_: {
+        "supported": True, "controls": [{"role": "Text", "name": "\u2192", "rect": [0, 0, 1, 1]}]})
+    client = bc.BridgeClient(base="http://example.test")
+
+    def open_request(req):
+        url, method, data = ((req, "GET", None) if isinstance(req, str)
+                             else (req.full_url, req.get_method(), req.data))
+        r = app_client.open(url.removeprefix("http://example.test"), method=method, data=data,
+                            content_type="application/json" if data else None)
+        if r.status_code != 200:
+            raise bc.BridgeError(f"HTTP {r.status_code}: {r.get_data(as_text=True)}")
+        return io.BytesIO(r.data)
+
+    client._open = open_request
+
+    def run(*argv, code=0):
+        with patch("sys.stdout", new_callable=io.StringIO) as out, \
+                patch("sys.stderr", new_callable=io.StringIO) as err:
+            assert bc.main(list(argv)) == code, (argv, err.getvalue())
+        return json.loads(out.getvalue()) if code == 0 else err.getvalue()
+
+    key = ["--window", "0x1a", "act", "--json", '{"type":"key","key":"a"}']
+    env = {k: v for k, v in bc.os.environ.items()
+           if k not in ("BRIDGE_WINDOW", "BRIDGE_TASK", "CLAUDE_CODE_SESSION_ID")}
+    with patch.object(bc, "BridgeClient", return_value=client), \
+            patch.dict(bc.os.environ, env, clear=True), \
+            patch.object(bc, "agent_process", lambda: 77):
+        assert run("control") == {"state": "running", "look_needed": False}
+        task = run("reserve", "joro")["task_id"]
+        held = hands.control.reservation
+        assert (held.owner, held.pid, held.session) == ("joro", 77, None)
+        assert run("control")["owner"] == "joro"
+        assert '"owner"' in run(*key, code=1)
+        assert run("--task", task, *key)["ok"] and device.actions == [{"type": "key", "key": "a"}]
+        assert "no reservation" in run("release", code=1)
+        bc.os.environ["BRIDGE_TASK"] = task
+        assert run(*key)["ok"]
+        assert "not both" in run("--window", "0x1a", "act", "--json",
+                                 '{"type":"key","key":"a","task_id":"x"}', code=1)
+        assert run("release") == {"released": True}
+        assert "404" in run("release", code=1)
+        del bc.os.environ["BRIDGE_TASK"]
+
+        bc.os.environ["CLAUDE_CODE_SESSION_ID"] = "s1"
+        task = run("reserve", "joro", "--pid", "5")["task_id"]
+        held = hands.control.reservation
+        assert (held.pid, held.session) == (5, "s1")
+        run("--task", task, "release")
+
+        assert run("stop")["state"] == "stopped"
+        assert '"reason"' in run(*key, code=1)
+        assert run("resume")["look_needed"] is True
+        assert run("takeover")["state"] == "user_took_over"
+        assert run("--window", "0x1a", "controls")["controls"][0]["name"] == "\u2192"
+        assert "no target" in run("controls", code=1)
+
+    sent = []
+    client.save_image = lambda path, name, body=None: (
+        sent.append(body), (name, {"scale": 1, "origin": [0, 0], "frame": [1, 1]}))[1]
+    with patch.object(bc, "BridgeClient", return_value=client), \
+            patch("sys.stdout", new_callable=io.StringIO):
+        for args in (["shot", "a"], ["crop", "b", "1", "2", "3", "4"]):
+            assert bc.main(["--window", "0x1a", "--task", "t", *args, "--raise"]) == 0
+            assert sent[-1]["task_id"] == "t" and sent[-1]["raise"] is True
+            assert bc.main(["--window", "0x1a", "--task", "t", *args]) == 0
+            assert sent[-1] is None
+    print("PASS: control, reservation and controls commands work against the server's routes")
+
+
+def test_agent_process():
+    from devices import agent_alive
+
+    with patch.object(agent_alive, "find_agent", lambda: 77):
+        assert bc.agent_process() == 77
+    with patch.object(agent_alive, "find_agent", lambda: None):
+        try:
+            bc.agent_process()
+        except bc.BridgeError as exc:
+            assert "--pid" in str(exc)
+        else:
+            raise AssertionError("a missing agent was not reported")
+    print("PASS: a client outside any agent asks for the process")
+
+
 def test_settle_option_removed():
     with patch("sys.stderr", new_callable=io.StringIO) as stderr:
         try:
@@ -215,7 +303,7 @@ def test_settle_option_removed():
 
 
 def test_json_action_requests():
-    from test_bridge import build
+    from test_bridge import Interrupt, build
 
     app, device = build()
     requests, waits = [], []
@@ -234,7 +322,8 @@ def test_json_action_requests():
             return io.BytesIO(r.data)
 
         client._open = open_request
-        with patch.object(bc, "BridgeClient", return_value=client), patch("time.sleep", waits.append):
+        with patch.object(bc, "BridgeClient", return_value=client), \
+                patch.object(Interrupt, "wait", lambda _signal, seconds: waits.append(seconds)):
             single = {"type": "key", "key": "enter"}
             assert bc.main(["--window", "0x1a", "act", "--json", json.dumps(single)]) == 0
             assert json.loads(requests[-1].data) == {"window": "0x1a", **single}
@@ -305,6 +394,8 @@ if __name__ == "__main__":
     test_server_owned_targeting()
     test_focused_http_request()
     test_cli_error_exit()
+    test_shared_control_commands()
+    test_agent_process()
     test_settle_option_removed()
     test_json_action_requests()
     test_mapping_sidecar_round_trip()

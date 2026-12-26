@@ -78,10 +78,28 @@ class _MOUSEINPUT(ctypes.Structure):
                 ("dwExtraInfo", ctypes.c_size_t)]
 
 
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT)]
+
+
 class _INPUT(ctypes.Structure):
     """SendInput's INPUT. The mouse member is the largest of its union, so the size is right."""
 
-    _fields_ = [("type", wintypes.DWORD), ("mi", _MOUSEINPUT)]
+    _anonymous_ = ("union",)
+    _fields_ = [("type", wintypes.DWORD), ("union", _INPUTUNION)]
+
+
+# Carried in dwExtraInfo by every event BRYES sends, so the input listener can tell it from Alvi's.
+INPUT_TAG = 0x42525945       # "BRYE"
+
+
+class Interrupted(RuntimeError):
+    """The interrupt was set. The rest of the action is dropped and nothing stays pressed."""
 
 
 # How long each raise gets to land: 15 looks, 20 ms apart. Measured: every change within 150 ms.
@@ -152,7 +170,8 @@ def _raise_window(hwnd):
     with access denied while Calculator is in front.
     """
     user32 = ctypes.windll.user32
-    nudge = _INPUT(type=0, mi=_MOUSEINPUT(dwFlags=0x0001))   # INPUT_MOUSE, MOUSEEVENTF_MOVE
+    nudge = _INPUT(type=0, mi=_MOUSEINPUT(dwFlags=0x0001,    # INPUT_MOUSE, MOUSEEVENTF_MOVE
+                                          dwExtraInfo=INPUT_TAG))
     user32.SendInput(1, ctypes.byref(nudge), ctypes.sizeof(_INPUT))
     user32.SetForegroundWindow(wintypes.HWND(hwnd))
 
@@ -341,11 +360,15 @@ class WindowsDevice:
 
         `input` is the HostInput seam. Leave it None and the real one is created on first use,
         so a capture-only caller never imports pyautogui.
+
+        A caller that shares the desktop with a person sets `interrupt` and `sent` before it
+        acts; `HostInput` says what they are.
         """
         self._window = window
         self._hwnd = int(hwnd) if hwnd else None
         self._raise = raise_window
         self._input = input
+        self.interrupt = self.sent = None
 
     # ---- capability gates --------------------------------------------------------------
     def _require_host(self):
@@ -425,7 +448,7 @@ class WindowsDevice:
     def _get_input(self):
         if self._input is None:
             from .host_input import HostInput   # lazy: capture-only use never imports pyautogui
-            self._input = HostInput()
+            self._input = HostInput(interrupt=self.interrupt, sent=self.sent)
         return self._input
 
     def _target_rect(self):
@@ -488,11 +511,16 @@ class WindowsDevice:
         if runlog:
             runlog.record("pointer", f"was {pos}, restored to {safe}", "outside the frame")
 
+    def _check_interrupt(self):
+        if self.interrupt is not None and self.interrupt.is_set():
+            raise Interrupted("input was interrupted")
+
     def _ensure_foreground(self, attempts=3):
         """Keep the target window in front before acting.
 
         With no window named there is nothing to guard: the caller asked for the whole desktop,
-        which means clicking whatever the coordinates point at is the intent.
+        which means clicking whatever the coordinates point at is the intent. An interrupt ends
+        the attempt, so a person who took over never has the focus taken back.
         """
         if (not self._window and not self._hwnd) or not _IS_WINDOWS:
             return
@@ -508,9 +536,11 @@ class WindowsDevice:
                     f"no visible window matching {self._window!r} any more")
             if foreground_is_target(user32.GetForegroundWindow(), hwnd, owner_of):
                 return
+            self._check_interrupt()
             _raise_window(hwnd)
             for _ in range(_FOCUS_LOOKS):
                 time.sleep(_FOCUS_LOOK_GAP)
+                self._check_interrupt()
                 if foreground_is_target(user32.GetForegroundWindow(), hwnd, owner_of):
                     return
         raise RuntimeError(

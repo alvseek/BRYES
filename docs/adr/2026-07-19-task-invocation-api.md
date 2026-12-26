@@ -2,7 +2,8 @@
 
 **Date**: 2026-07-19
 
-**Status**: Accepted
+**Status**: Obsolete since 2026-12-26. It was a prototype; it does not obey the stop, takeover and
+reservation of [ADR-010](2026-12-26-shared-desktop-control.md). The code remains, without new work.
 
 ---
 

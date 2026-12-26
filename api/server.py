@@ -1,4 +1,7 @@
-"""BRYES task-invocation API -- the Flask surface (ADR-008).
+"""BRYES task-invocation API -- the Flask surface (ADR-008). OBSOLETE since 2026-12-26.
+
+A prototype that gets no new work. It does not obey the Windows Bridge's stop, takeover or
+reservation (ADR-010): use api/bridge-windows.py to drive Windows.
 
 Two task routes over the JobManager, plus a health check, bound to LOCALHOST:
   POST /tasks {goal, device?, profile?, window?, max_steps?}

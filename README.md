@@ -98,7 +98,7 @@ the lesson pipeline build on it, see [docs/procedures/make-a-lesson.md](docs/pro
 
 - **Language**: Python 3 — developed on CPython 3.14 (host-side loop/Eyes/Brain — stdlib HTTP client + a few libs; no hard minimum is declared)
 - **Host libs** ([requirements.txt](requirements.txt)): `pydantic` (structured-output guard),
-  `Pillow` (screenshot decode / downscale / crop), `flask` (the host task API — [ADR-008](docs/adr/2026-07-19-task-invocation-api.md))
+  `Pillow` (screenshot decode / downscale / crop), `flask` (the [Windows Bridge](api/README-Bridge.md) and the obsolete task API)
 - **Screen container**: Docker Desktop (WSL2) — Xvfb + fluxbox + xdotool + scrot + a Flask control API + noVNC
 - **Phone body**: `adb` over USB (bundled in [tools/platform-tools/](tools/platform-tools/))
 - **Models** (rented, OpenRouter — one API key covers all): UI-TARS-1.5-7B (grounding),
@@ -153,16 +153,23 @@ the lesson pipeline build on it, see [docs/procedures/make-a-lesson.md](docs/pro
 | `SCREEN_RESOLUTION` | Screen container resolution override (in `screen/docker-compose.yml`). | `2560x1600x24` (default `1280x800x24`) |
 | `CHROME_START_URL` | URL Chrome auto-boots to in the container. | `https://www.tokopedia.com` (default `google.com`) |
 | `BRYES_ALLOW_HOST` | Allow the Windows body to **drive the real desktop**. Unset means the host is capture-only, and `device="windows"` refuses before a body is built. | `1` |
+| `BRYES_ACTIVITY_CLAIMS` | Folder where an activity tracker (such as Joro Awake) keeps its claims. The Windows Bridge then also ends a task's reservation when that agent's work is finished ([ADR-010](docs/adr/2026-12-26-shared-desktop-control.md)). Unset: only the end of the agent's process counts. | *(a folder path)* |
 | `BRYES_ALLOW_HOST_SHELL` | Allow `shell` on the **real machine**. Its own switch, because a click can be undone and a recursive delete cannot. Still needs `BRYES_ALLOW_HOST`. | `1` |
 
 ---
 
 ## How Do I Use It?
 
-Two ways to give BRYES a task: the **HTTP task API** (callable from anything) or **`run(goal)` from
-Python** (the entry point in [agent/loop.py](agent/loop.py)).
+To give BRYES a whole goal, call **`run(goal)` from Python** (the entry point in
+[agent/loop.py](agent/loop.py)). To drive a Windows application yourself, use the
+[Windows Bridge](api/README-Bridge.md). The HTTP task API below is obsolete.
 
-### Task API (HTTP) — [ADR-008](docs/adr/2026-07-19-task-invocation-api.md)
+### Task API (HTTP) — obsolete — [ADR-008](docs/adr/2026-07-19-task-invocation-api.md)
+
+> **Obsolete since 2026-12-26.** This was a prototype and gets no new work. It does **not** obey the
+> stop, the takeover or the reservation of the [Windows Bridge](api/README-Bridge.md), so do not run it with
+> `device: "windows"` on a desktop somebody is using. To drive Windows, use the Bridge
+> ([ADR-010](docs/adr/2026-12-26-shared-desktop-control.md)).
 
 Start the host task API (localhost only), then POST a goal and poll for the result. The task runs
 `run()` in a background thread, so `POST` returns immediately:
@@ -183,7 +190,7 @@ curl -s http://127.0.0.1:8100/tasks/5448ee...
 `POST /tasks {goal, device?, profile?, max_steps?}` -> `202 {task_id}` (or `409` if a task is already
 running — single-flight; `400` on a bad `goal`/`device`/`max_steps`). `GET /tasks/<id>` ->
 `{status, steps, result}`, where `result` carries the run's CONFIRMED FINDINGS. `GET /health` -> `{"ok":true}`.
-See [api/README.md](api/README.md). An MCP adapter over this API is the next step.
+See [api/README.md](api/README.md).
 
 ### Python (`run()`)
 
@@ -226,7 +233,10 @@ saved to a transcript under `artifacts/runs/` (via [runlog.py](runlog.py)).
 | `python devices/test_type_into.py` | Model-free `type_into` device-capability test |
 | `python agent/test_condition_ledger.py` | Model-free loop findings-ledger / condition test |
 | `python agent/test_key_hold.py` | Model-free loop test for `key_hold` (clamp + skip) |
-| `python api/server.py` | Start the host **task API** ([ADR-008](docs/adr/2026-07-19-task-invocation-api.md)) on `127.0.0.1:8100` |
+| `python api/bridge-windows.py` | Start the **Windows Bridge** ([reference](api/README-Bridge.md)) on `127.0.0.1:8110` |
+| `python api/test_control.py` / `python api/test_bridge.py` / `python api/test_bridge_client.py` | Model-free Bridge tests (states, routes, client) |
+| `python devices/test_host_input.py` / `test_input_watch.py` / `test_agent_alive.py` / `test_controls.py` | Model-free tests of the sender, the input listener, the agent watcher and the controls reader |
+| `python api/server.py` | Start the obsolete host **task API** ([ADR-008](docs/adr/2026-07-19-task-invocation-api.md)) on `127.0.0.1:8100` |
 | `python api/test_jobs.py` / `python api/test_server.py` | Model-free task-API tests (JobManager + routes) |
 | `ruff check .` | Lint (config in [ruff.toml](ruff.toml)) |
 
@@ -287,10 +297,9 @@ host (Windows + Docker Desktop / WSL2):
 - The **phone body** is a physically-attached Android device over USB.
 
 There is **no CI/CD, no cloud infrastructure, and no hosted endpoint** yet. Self-hosting a local
-model (roadmap Phase 6) is deferred and only pursued "if forced." The host **task API**
-([ADR-008](docs/adr/2026-07-19-task-invocation-api.md)) makes BRYES callable over HTTP, but binds
-`127.0.0.1` only (Werkzeug dev server, no auth) — a network-reachable deployment (token auth + a real
-WSGI server, or an MCP adapter) is the next step.
+model (roadmap Phase 6) is deferred and only pursued "if forced." The
+[Windows Bridge](api/README-Bridge.md) and the obsolete host task API both bind `127.0.0.1` only
+(Werkzeug dev server, no auth).
 
 ---
 
@@ -307,7 +316,9 @@ Full ADRs live in [docs/adr/](docs/adr/). In order:
 | [ADR-005](docs/adr/2026-07-16-structured-output-standard.md) | **Structured output** — formats enforced by our Pydantic schema + forced tool-calling, never trusted to the AI. deepseek-v4.1-flash primary + gemini-2.5-flash-lite backup. |
 | [ADR-006](docs/adr/2026-07-17-embodiment-selection.md) | **Embodiment selection** — the agent self-selects its body + profiles from a catalog before the loop, or answers a knowledge goal directly. |
 | [ADR-007](docs/adr/2026-07-18-brain-prompt-restructure.md) | **Brain-prompt restructure** — priority-ordered blocks + an append-only, trusted CONFIRMED FINDINGS ledger, fixing a re-read/re-doubt non-convergence. |
-| [ADR-008](docs/adr/2026-07-19-task-invocation-api.md) | **Task-invocation API** — expose `run()` as an async HTTP task service (`POST /tasks` → poll `GET /tasks/{id}`), single-flight, localhost. API-first; an MCP adapter over it is the next step. |
+| [ADR-008](docs/adr/2026-07-19-task-invocation-api.md) | **Task-invocation API** — expose `run()` as an async HTTP task service (`POST /tasks` → poll `GET /tasks/{id}`), single-flight, localhost. **Obsolete since 2026-12-26.** |
+| [ADR-009](docs/adr/2026-10-21-host-body-and-gates.md) | **Host body** — a driving `WindowsDevice` for the real desktop, behind two environment gates. |
+| [ADR-010](docs/adr/2026-12-26-shared-desktop-control.md) | **Shared desktop control** — the person can stop the Bridge or take the mouse back at any moment, and one task at a time holds the input. |
 
 ---
 

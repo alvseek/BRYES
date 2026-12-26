@@ -10,9 +10,16 @@ by description, and acts at a pixel; BRYES does as it is told and reports what i
   GET  /screenshot?window=<id>            -> PNG of the body's current frame, 1:1
   GET  /downscaleshot?window=&scale=0.5   -> PNG scaled down, with the mapping headers
   GET  /upscaleshot?window=&x1=&y1=&x2=&y2=&scale=2 -> PNG of that crop, enlarged, same headers
-  POST /act      {window, type, x?, y?, x2?, y2?, text?, key?, seconds?, direction?, miliseconds?}
+  GET  /controls?window=<id>              -> {supported, controls: [{role, name, rect, ...}]}
+  POST /act      {window, type, x?, y?, x2?, y2?, text?, key?, seconds?, direction?, miliseconds?,
+                  task_id?}
   POST /locate   {window, instruction}    -> {x, y}
   GET  /profiles?path=<a/b>               -> {path, visual, operating}
+  GET  /control                           -> {state, look_needed, quiet_until?, owner?}
+  POST /stop, /resume, /takeover          -> the same
+  POST /task     {owner, pid?, session?}  -> {task_id}
+  DELETE /task/<task_id>                  -> {released}
+  DELETE /task                            -> the same, whoever holds it (the user says so)
 
 Why the shape: the task API (api/server.py) takes a GOAL and lets the Brain decide. An agent
 that already knows what to do needs the layer below that, and nothing of the layer above it.
@@ -25,9 +32,13 @@ is the grabbed image, whose origin is the virtual screen's, not (0,0) on a multi
 So every window carries `image_rect` as well, which is the rectangle in the frame the caller
 actually gets, and that is what a click coordinate must be measured in.
 
+Sharing the desktop (ADR-010): input is refused while Alvi has stopped it or taken over, and while
+another task holds the reservation; looking never is. api/control.py owns those rules.
+
 Auth: none, by Alvi's call (council decision). What stands in its place is that a body must be
 JSON: a cross-origin form post is a "simple request" the browser does not preflight, so
 refusing every non-JSON content type is what keeps a page in a tab from clicking the desktop.
+The routes without a body refuse any request that carries a browser's Origin header.
 
 Run: python api/bridge-windows.py  ->  http://127.0.0.1:8110
 """
@@ -35,10 +46,10 @@ import ctypes
 import importlib
 import io
 import math
+import os
 import re
 import sys
 import threading
-import time
 from ctypes import wintypes
 from pathlib import Path
 
@@ -48,7 +59,12 @@ from flask import Flask, abort, jsonify, request, send_file  # noqa: E402
 from PIL import Image  # noqa: E402
 from werkzeug.exceptions import HTTPException  # noqa: E402
 
+from api.control import Control, Paused, Refused, SharedHands, TaskHeld  # noqa: E402
+from devices.agent_alive import AgentAlive  # noqa: E402
+from devices.controls import ControlsUnavailable, read_controls  # noqa: E402
+from devices.input_watch import InputWatch  # noqa: E402
 from devices.windows import (  # noqa: E402
+    Interrupted,
     WindowsDevice,
     host_allowed,
     monitor_rect,
@@ -144,6 +160,11 @@ def input_block_reason():
 def _device_factory(hwnd):
     """The body for one window handle. Its own gate (BRYES_ALLOW_HOST) still applies on act."""
     return WindowsDevice(hwnd=hwnd)
+
+
+def _agent_alive(pid, session):
+    """The watcher of a reserving agent; the claims folder is optional configuration."""
+    return AgentAlive(pid, session, os.environ.get("BRYES_ACTIVITY_CLAIMS"))
 
 
 def frame_rect_for(hwnd):
@@ -284,12 +305,16 @@ def _shot_response(png, scale, origin, frame):
     return resp
 
 
-def make_app(device_factory=None, locator=None, window_lister=None, frame_provider=None):
+def make_app(device_factory=None, locator=None, window_lister=None, frame_provider=None,
+             hands=None, controls_reader=None):
     """The Flask app, with every outside dependency injectable so the surface tests model-free."""
     factory = device_factory or _device_factory
     eyes = locator or eyes_locate
     lister = window_lister or list_windows_with_handles
     frame_of = frame_provider or frame_rect_for
+    hands = hands or SharedHands(Control(), InputWatch, _agent_alive)
+    control = hands.control
+    controls_of = controls_reader or read_controls
 
     app = Flask(__name__)
 
@@ -298,15 +323,45 @@ def make_app(device_factory=None, locator=None, window_lister=None, frame_provid
         """Every refusal is JSON with a description: the caller is a program, not a browser."""
         return jsonify({"error": err.name, "description": err.description}), err.code
 
+    @app.errorhandler(Refused)
+    def _input_refused(exc):
+        """423 while paused, 409 for the reservation and the fresh look."""
+        paused = isinstance(exc, Paused)
+        body = {"error": "Locked" if paused else "Conflict", "description": str(exc)}
+        if paused:
+            body.update(pause_fields(exc))
+        if isinstance(exc, TaskHeld):
+            body["owner"] = exc.owner
+        return jsonify(body), 423 if paused else 409
+
     @app.errorhandler(Exception)
     def _unexpected_error(err):
         app.logger.exception("Unexpected Bridge failure", exc_info=err)
         return jsonify({"error": "Internal Server Error",
                         "description": "An unexpected Bridge error occurred"}), 500
 
+    def pause_fields(pause):
+        """`reason`, and `quiet_until` while Alvi is being asked."""
+        fields = {"reason": pause.reason}
+        if pause.quiet_until:
+            fields["quiet_until"] = pause.quiet_until
+        return fields
+
+    def task_id_of(args):
+        task_id = args.get("task_id")
+        if task_id is not None and (not isinstance(task_id, str) or not task_id):
+            abort(400, description="task_id must be a nonempty string")
+        return task_id
+
+    def give_hands(device, signal):
+        """Let the body notice an interrupt, and the listener know what was sent."""
+        device.interrupt, device.sent = signal, hands.watch.expect_own
+
     def device_call(fn, *args):
         try:
             return fn(*args)
+        except Interrupted:
+            raise
         except (RuntimeError, ValueError) as exc:
             abort(409, description=str(exc))
 
@@ -380,6 +435,7 @@ def make_app(device_factory=None, locator=None, window_lister=None, frame_provid
             if "raise" in args:
                 abort(400, description="use POST to raise a window")
             raise_window = False
+        task_id = task_id_of(args) if raise_window else None
         hwnd, win = _resolve_target(args, lister)
         scale = None
         if kind == "down":
@@ -396,23 +452,38 @@ def make_app(device_factory=None, locator=None, window_lister=None, frame_provid
         device = _device_for(hwnd)
         with _LOCK:
             if raise_window:
-                pos = device_call(device.pointer)
-                if pos is None:
-                    abort(503, description="pointer position is unavailable")
-                left, top, _, _ = frame_of(hwnd)
-                x1, y1, x2, y2 = win["rect"]
-                x, y = pos if pointer_in_rect(pos, win["rect"]) else (
-                    (x1 + x2) // 2, (y1 + y2) // 2)
-                device_call(device.act, {"type": "hover", "x": x - left, "y": y - top})
-                time.sleep(0.3)
+                bring_forward(device, hwnd, win, task_id)
+            look = control.look_started()
             png = device_call(device.screenshot)
         if kind == "plain":
-            return send_file(io.BytesIO(png), mimetype="image/png")
-        image = Image.open(io.BytesIO(png))
-        if kind == "up":
-            box = _crop_arg(args, image.size)
-            return _shot_response(_scaled(image.crop(box), scale), scale, box[:2], image.size)
-        return _shot_response(_scaled(image, scale), scale, (0, 0), image.size)
+            response = send_file(io.BytesIO(png), mimetype="image/png")
+        else:
+            image = Image.open(io.BytesIO(png))
+            if kind == "up":
+                box = _crop_arg(args, image.size)
+                response = _shot_response(_scaled(image.crop(box), scale), scale, box[:2],
+                                          image.size)
+            else:
+                response = _shot_response(_scaled(image, scale), scale, (0, 0), image.size)
+        control.look_finished(look)
+        return response
+
+    def bring_forward(device, hwnd, win, task_id):
+        """Hover over the window, which raises it. This is input, so it is refused like input."""
+        with hands.acting(task_id, look_first=False) as signal:
+            give_hands(device, signal)
+            pos = device_call(device.pointer)
+            if pos is None:
+                abort(503, description="pointer position is unavailable")
+            left, top, _, _ = frame_of(hwnd)
+            x1, y1, x2, y2 = win["rect"]
+            x, y = pos if pointer_in_rect(pos, win["rect"]) else (
+                (x1 + x2) // 2, (y1 + y2) // 2)
+            try:
+                device_call(device.act, {"type": "hover", "x": x - left, "y": y - top})
+            except Interrupted as exc:
+                raise Paused(signal.reason, signal.quiet_until) from exc
+            signal.wait(0.3)
 
     @app.route("/downscaleshot", methods=["GET", "POST"])
     def downscaleshot():
@@ -440,6 +511,7 @@ def make_app(device_factory=None, locator=None, window_lister=None, frame_provid
         if not isinstance(items, list) or not items:
             abort(400, description="actions must be a non-empty array")
         mapping = _action_mapping(body)
+        task_id = task_id_of(body)
         hwnd, _ = _resolve_target(body, lister)
         device = _device_for(hwnd)
         actions = []
@@ -509,13 +581,25 @@ def make_app(device_factory=None, locator=None, window_lister=None, frame_provid
                     refuse("seconds must be a finite number")
             actions.append(action)
         completed = []
-        with _LOCK:
+        with _LOCK, hands.acting(task_id) as signal:
+            give_hands(device, signal)
             for index, action in enumerate(actions):
                 try:
+                    if signal.is_set():
+                        raise Interrupted
                     if action["type"] == "delay":
-                        time.sleep(action["miliseconds"] / 1000)
+                        if signal.wait(action["miliseconds"] / 1000):
+                            raise Interrupted
                     else:
                         device.act(action)
+                        hands.confirm_sent()
+                except Interrupted:
+                    out = {"ok": False, "error": "Interrupted", **pause_fields(signal),
+                           "description": f"input was interrupted: {signal.reason}. "
+                                          "The rest was dropped"}
+                    if batch:
+                        out.update(completed=completed, failed_index=index, failed_action=action)
+                    return jsonify(out), 423
                 except Exception as e:
                     status = 409 if isinstance(e, (RuntimeError, ValueError)) else 500
                     if status == 500:
@@ -552,6 +636,75 @@ def make_app(device_factory=None, locator=None, window_lister=None, frame_provid
                 abort(502, description=f"the Eyes failed: {e}")
         return jsonify({"x": int(found["x"]), "y": int(found["y"]),
                         "instruction": instruction})
+
+    @app.get("/controls")
+    def controls():
+        """What the window publishes about itself: no image, no model, no input, no lock."""
+        hwnd, _ = _resolve_target(request.args, lister)
+        left, top, _, _ = frame_of(hwnd)
+        try:
+            return jsonify(controls_of(hwnd, (left, top)))
+        except ControlsUnavailable as exc:
+            abort(503, description=str(exc))
+
+    def refuse_web_pages():
+        """These routes take no body, so the JSON rule cannot keep a page in a tab out."""
+        if request.headers.get("Origin"):
+            abort(403, description="this route is not for web pages")
+
+    @app.get("/control")
+    def present_control():
+        return jsonify(control.snapshot())
+
+    @app.post("/stop")
+    def stop():
+        refuse_web_pages()
+        control.stop()
+        return jsonify(control.snapshot())
+
+    @app.post("/resume")
+    def resume():
+        refuse_web_pages()
+        control.resume()
+        return jsonify(control.snapshot())
+
+    @app.post("/takeover")
+    def takeover():
+        refuse_web_pages()
+        control.takeover()
+        return jsonify(control.snapshot())
+
+    @app.post("/task")
+    def reserve():
+        if not request.is_json:
+            abort(415, description="send application/json")
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            abort(400, description="send a JSON object")
+        owner, pid, session = body.get("owner"), body.get("pid"), body.get("session")
+        if not isinstance(owner, str) or not owner.strip():
+            abort(400, description="owner must be a nonempty string")
+        if pid is not None and (type(pid) is not int or not 0 < pid < 2**32):
+            abort(400, description="pid must be a positive integer")
+        if session is not None and (not isinstance(session, str) or not session):
+            abort(400, description="session must be a nonempty string")
+        try:
+            return jsonify({"task_id": hands.reserve(owner.strip(), pid, session)})
+        except ValueError as exc:
+            abort(400, description=str(exc))
+
+    @app.delete("/task/<task_id>")
+    def release(task_id):
+        if not hands.release(task_id):
+            abort(404, description="no such reservation; it may have ended already")
+        return jsonify({"released": True})
+
+    @app.delete("/task")
+    def release_any():
+        refuse_web_pages()
+        if not hands.release_any():
+            abort(404, description="nothing is reserved")
+        return jsonify({"released": True})
 
     @app.get("/profiles")
     def profiles():

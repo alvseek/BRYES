@@ -18,9 +18,30 @@ python api/bridge_client.py profiles windows/unreal-editor
 python api/bridge_client.py act --json '{"type":"key_hold","key":"w","seconds":1.5}'
 ```
 
+Sharing the desktop with the user and with other agents
+([what the states mean](README-Bridge.md#sharing-the-desktop)):
+
+```powershell
+python api/bridge_client.py reserve "Joro: fill in the form"   # prints the task_id
+$env:BRIDGE_TASK = "<task_id>"                                 # or --task <task_id> before the command
+python api/bridge_client.py control                            # who may use the input now
+python api/bridge_client.py controls                           # the target's controls and text, no image
+python api/bridge_client.py stop
+python api/bridge_client.py takeover                           # the user wants the mouse
+python api/bridge_client.py resume                             # only when the user says so
+python api/bridge_client.py release
+python api/bridge_client.py free      # end anybody's reservation; only when the user says so
+```
+
+`reserve` finds the agent's process by walking up from itself to the nearest `claude.exe` or
+`opencode.exe`, so the reservation ends when that agent does. Under another program, name the
+process with `--pid`. `--session` defaults to `CLAUDE_CODE_SESSION_ID`. `--task` or `BRIDGE_TASK` is
+added to `act` and to captures with `--raise`; do not also put `task_id` in the JSON. These commands
+and `controls` print the server's JSON. Only `controls` needs a window.
+
 Select a window with `--window`, `BRIDGE_WINDOW`, or `--title`. An explicit `--window` wins,
 then `BRIDGE_WINDOW`, then `--title`; the server resolves the title and requires exactly one
-match. Profiles and windows do not require a selector. Start the updated server before using
+match. Profiles, windows and the reservation and state commands do not require a selector. Start the updated server before using
 the updated client; there is no fallback to older server behavior. The server defaults to `http://127.0.0.1:8110`;
 set `BRIDGE_URL` to use another address.
 

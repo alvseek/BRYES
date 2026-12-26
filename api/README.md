@@ -1,4 +1,9 @@
-# api/ — BRYES Task-Invocation API (ADR-008)
+# api/ — BRYES Task-Invocation API (ADR-008) — obsolete
+
+> **Obsolete since 2026-12-26.** This was a prototype and gets no new work. It does **not** obey the
+> stop, the takeover or the reservation of the [Windows Bridge](README-Bridge.md), so do not run it with
+> `device: "windows"` on a desktop somebody is using. To drive Windows, use the Bridge
+> ([ADR-010](../docs/adr/2026-12-26-shared-desktop-control.md)).
 
 Give BRYES a task over HTTP instead of editing and running a Python script. A thin
 **host-side** wrapper over the native `run()` loop ([agent/loop.py](../agent/loop.py)) —

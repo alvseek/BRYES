@@ -1,4 +1,4 @@
-"""BRYES task-invocation API -- the JobManager (ADR-008).
+"""BRYES task-invocation API -- the JobManager (ADR-008). OBSOLETE, see api/server.py.
 
 Runs a whole task (the native agent/loop.py run() loop) OFF the HTTP request
 thread so a multi-minute task never blocks the API, and enforces GLOBAL

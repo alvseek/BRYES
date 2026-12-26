@@ -164,7 +164,7 @@ class FakeUser32:
         sent = pointer._obj
         mouse = sent.mi
         self.inputs.append((count, size, sent.type, mouse.dx, mouse.dy, mouse.mouseData,
-                            mouse.dwFlags))
+                            mouse.dwFlags, mouse.dwExtraInfo))
         return count
 
     def SetForegroundWindow(self, hwnd):
@@ -188,9 +188,9 @@ def test_raise_sends_a_still_mouse_move_then_asks_for_the_foreground():
     user32 = FakeUser32()
     with_fake_windows(user32, win.WindowsDevice(hwnd=TARGET)._ensure_foreground)
     assert user32.calls == ["SendInput", "SetForegroundWindow"], user32.calls
-    # one INPUT_MOUSE event, MOUSEEVENTF_MOVE only, zero distance, no button or wheel
+    # one INPUT_MOUSE event, MOUSEEVENTF_MOVE only, zero distance, no button or wheel, tagged
     size = 40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28
-    assert user32.inputs == [(1, size, 0, 0, 0, 0, 0x0001)], user32.inputs
+    assert user32.inputs == [(1, size, 0, 0, 0, 0, 0x0001, win.INPUT_TAG)], user32.inputs
     print("PASS: a raise is a zero-distance mouse move followed by SetForegroundWindow")
 
 
@@ -222,7 +222,41 @@ def test_a_window_that_cannot_be_raised_is_refused_and_nothing_is_typed():
     print("PASS: a window that cannot be raised is refused and no key reaches another one")
 
 
+def test_an_interrupt_ends_the_raise():
+    for looks_before, raises in ((0, 0), (1, 1), (20, 2)):
+        user32 = FakeUser32(delay=None)
+        pressed = []
+        device = win.WindowsDevice(hwnd=TARGET, input=SimpleNamespace(press=pressed.append))
+        device._require_host = lambda: None
+        looks = iter([False] * looks_before)
+        device.interrupt = SimpleNamespace(is_set=lambda left=looks: next(left, True))
+
+        def interrupted(device=device):
+            try:
+                device.clear_field()
+            except win.Interrupted:
+                return
+            raise AssertionError("the raise went on after the interrupt")
+
+        with_fake_windows(user32, interrupted)
+        assert user32.calls == ["SendInput", "SetForegroundWindow"] * raises, user32.calls
+        assert pressed == [], pressed
+    print("PASS: an interrupt before or during a raise ends it, and focus is not taken again")
+
+
+def test_the_input_layer_gets_the_interrupt():
+    from devices import host_input
+
+    device = win.WindowsDevice(hwnd=TARGET)
+    device.interrupt, device.sent = object(), print
+    with patch.object(host_input, "HostInput", lambda **kwargs: kwargs):
+        assert device._get_input() == {"interrupt": device.interrupt, "sent": print}
+    print("PASS: the input layer is made with the caller's interrupt and counter")
+
+
 if __name__ == "__main__":
+    test_an_interrupt_ends_the_raise()
+    test_the_input_layer_gets_the_interrupt()
     test_raise_sends_a_still_mouse_move_then_asks_for_the_foreground()
     test_a_late_change_after_the_last_attempt_is_seen()
     test_a_window_that_cannot_be_raised_is_refused_and_nothing_is_typed()

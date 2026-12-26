@@ -17,15 +17,21 @@ flowchart TD
     E1 --> E2
     E2 --> E3{"Can it both see the screen<br/>and act on it?"}
     E3 -->|See only| E4["Only looking is allowed<br/>so the job cannot be finished"]
-    E3 -->|Both| E5{"Is it local to this machine,<br/>with no other driver?"}
-    E5 -->|No| E6["Another driver has the desktop<br/>so this task cannot take it"]
+    E3 -->|Both| E5{"Can the mouse and keyboard<br/>be reserved for this whole task?"}
+    E5 -->|No| E6["Another task holds them<br/>so this task cannot take them"]
     E4 --> M["Stop and report<br/>what happened and what remains"]
     E6 --> M
     E5 -->|Yes| F["Choose the target window<br/>prefer one you launched"]
     F --> G["Look at the current screen"]
     G --> H["Decide the next single action"]
     H --> I["Act"]
-    I --> J["Look again and compare<br/>with what was expected"]
+    I --> P{"Did the person step in?"}
+    P -->|No| J["Look again and compare<br/>with what was expected"]
+    P -->|Mouse moved only| P1["Ask whether they meant to take over"]
+    P1 -->|No, or a quiet minute| G
+    P1 -->|Yes, or any more input| P2["Wait<br/>until they say continue"]
+    P -->|Stopped it, clicked or typed| P2
+    P2 -->|They say continue| G
     J --> K{"Did the screen show<br/>the expected change?"}
     K -->|No| L["Re-check the basics<br/>right window, fresh picture, focus, partial failure"]
     L -->|Recoverable| H
@@ -33,8 +39,9 @@ flowchart TD
     K -->|Yes| N{"Is the job finished?"}
     N -->|No| H
     N -->|Yes| O["Check that the result really persisted<br/>then report what was seen and what was saved"]
-    O --> Z
-    M --> Z
+    O --> R["Give the mouse and keyboard back"]
+    R --> Z
+    M --> R
 ```
 
 ## Two abilities, not one
@@ -48,8 +55,12 @@ possible, the job cannot be finished, and the gap is reported rather than worked
 
 - **One authorised task.** Act only inside the task that was agreed, and never touch unrelated
   work on the same desktop.
-- **One driver at a time.** The desktop is shared with the person using it. Do not compete for
-  the mouse or keyboard, and leave shared processes running.
+- **One task at a time.** The mouse and keyboard are reserved for a whole task and given back at the
+  end. Leave shared processes running.
+- **The person always wins.** The desktop is theirs. A stop, a click or a key press ends the action
+  under way, and the agent continues only when they say so. A mouse movement alone may be an
+  accident, so it raises a question, and one quiet minute answers it. After any pause the agent looks
+  again before it decides.
 - **Look before you act, and look again after.** Every picture is a moment; a window that moved,
   a layout that changed or a stale image makes the next action wrong.
 - **"It answered" is not "it worked".** A completed call, a visible change and a saved result are
@@ -62,5 +73,5 @@ possible, the job cannot be finished, and the gap is reported rather than worked
 ## A note on the alternative
 
 There is a second entry point where the whole goal is handed to BRYES and it decides every step
-itself. That is a different way in, not a different set of rules: the same authorisation,
-targeting and verification apply.
+itself. The same authorisation, targeting and verification apply. It does not notice the person
+stepping in and does not reserve anything, so it is not for a desktop that is being shared.

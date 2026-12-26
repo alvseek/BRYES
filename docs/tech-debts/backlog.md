@@ -68,8 +68,6 @@ in [../roadmap.md](../../roadmap.md); this is the finer-grained "what's left rig
 
 ## Tech debts (known gaps / risks)
 
-- **The Bridge has no stop and no task-level lock**: a running batch or `delay` cannot be cancelled, and
-  the lock covers one request only.
 - **Model-fallback UNEXERCISED live** — `decide()`'s `deepseek-v4-flash`→`gemini-2.5-flash-lite`
   last-attempt escape ([ADR-005](../adr/2026-07-16-structured-output-standard.md)) is wired + probe-verified
   (gemini 3/3 under json_schema) but has never actually *fired* in a run — deepseek carried the live
@@ -131,6 +129,9 @@ in [../roadmap.md](../../roadmap.md); this is the finer-grained "what's left rig
 
 ## Recently resolved (for context)
 
+- **The Bridge had no stop and no task-level lock**: [ADR-010](../adr/2026-12-26-shared-desktop-control.md) adds stop,
+  takeover by hand, a whole-task reservation and `/controls`. Live with real input: 21 of 21 checks. (2026-12-26)
+- **A scroll moved a fraction of a notch**: wheel notches were sent as raw units; one notch is 120. (2026-12-26)
 - **The Bridge could not bring a window forward** while Calculator was in front: Windows refused
   `AttachThreadInput` with access denied. The body now sends a zero-distance mouse move before
   `SetForegroundWindow` and keeps looking for about 300 ms after each attempt. Covered by

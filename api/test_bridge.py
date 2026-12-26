@@ -12,6 +12,7 @@ import io
 import json
 import sys
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -24,7 +25,45 @@ _spec = importlib.util.spec_from_file_location(
     "bridge_windows", Path(__file__).with_name("bridge-windows.py"))
 _bridge = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_bridge)
-make_app = _bridge.make_app
+
+from api.control import Control, Interrupt, SharedHands  # noqa: E402
+from devices.host_input import HostInput  # noqa: E402
+from devices.test_host_input import Desk  # noqa: E402
+
+
+class FakeWatch:
+    """The input listener without Windows: `press` and `move` stand for Alvi's hand."""
+
+    def __init__(self, on_press, on_move, on_lost):
+        self.press, self.move, self.lost = on_press, on_move, on_lost
+        self.on, self.sent, self.error, self.after_action = False, 0, None, None
+
+    def start(self):
+        if self.error:
+            raise self.error
+        self.on = True
+
+    def stop(self):
+        self.on = False
+
+    def expect_own(self, count):
+        self.sent += count
+
+    def check_own(self):
+        if self.after_action:
+            self.after_action()
+
+
+def fake_agent(pid, _session):
+    if pid == 404:
+        raise ValueError("no process 404 is running")
+    return SimpleNamespace(finished=lambda: None, close=lambda: None)
+
+
+def make_app(**fakes):
+    """The app, never with the real input listener: these tests run on a desk in use."""
+    fakes.setdefault("hands", SharedHands(Control(), FakeWatch, fake_agent))
+    return _bridge.make_app(**fakes)
 
 
 def _png(width=100, height=100):
@@ -152,8 +191,8 @@ def test_focused_capture():
     app = make_app(device_factory=lambda _: device, window_lister=lambda: windows,
                    frame_provider=lambda _: (-100, -50, 0, 50))
     c = app.test_client()
-    sleep = _bridge.time.sleep
-    _bridge.time.sleep = lambda _: None
+    wait = Interrupt.wait
+    Interrupt.wait = lambda *_: False
     try:
         for path in ("screenshot", "downscaleshot", "upscaleshot"):
             extra = {"x1": 0, "y1": 0, "x2": 10, "y2": 10} if path == "upscaleshot" else {}
@@ -178,7 +217,7 @@ def test_focused_capture():
         device.act = lambda _: (_ for _ in ()).throw(RuntimeError("gate"))
         assert c.post("/screenshot", json={"window": "0x1a", "raise": True}).status_code == 409
     finally:
-        _bridge.time.sleep = sleep
+        Interrupt.wait = wait
     print("PASS: focused captures validate before input and preserve frame coordinates")
 
 
@@ -198,8 +237,8 @@ def test_focus_capture_lock():
     device.screenshot = lambda: (events.append("shot"), _png())[1]
     app = make_app(device_factory=lambda _: device, window_lister=lambda: WINDOWS,
                    frame_provider=lambda _: (0, 0, 100, 100))
-    sleep = _bridge.time.sleep
-    _bridge.time.sleep = lambda _: None
+    wait = Interrupt.wait
+    Interrupt.wait = lambda *_: False
 
     def capture_thread():
         with app.test_client() as c:
@@ -224,7 +263,7 @@ def test_focus_capture_lock():
         assert done.is_set() and events == ["hover", "shot", "key"]
     finally:
         release.set()
-        _bridge.time.sleep = sleep
+        Interrupt.wait = wait
     print("PASS: another input cannot interleave between focus and capture")
 
 
@@ -444,28 +483,28 @@ def test_act_delay():
     app, device = build()
     events = []
     device.act = lambda action: events.append(action)
-    sleep = _bridge.time.sleep
+    wait = Interrupt.wait
     actions = [{"type": "key", "key": "a"},
                {"type": "delay", "miliseconds": 1000},
                {"type": "key", "key": "b"}]
 
-    def record_sleep(seconds):
+    def record_wait(_signal, seconds):
         assert _bridge._LOCK.locked()
-        events.append(("sleep", seconds))
+        events.append(("wait", seconds))
 
-    _bridge.time.sleep = record_sleep
+    Interrupt.wait = record_wait
     try:
         c = app.test_client()
         r = c.post("/act", json={"window": "0x1a", "actions": actions})
         assert r.status_code == 200 and r.get_json() == {"ok": True, "actions": actions}
-        assert events == [actions[0], ("sleep", 1.0), actions[2]]
+        assert events == [actions[0], ("wait", 1.0), actions[2]]
         for value in (0, 0.5):
             events.clear()
             action = {"type": "delay", "miliseconds": value}
             r = c.post("/act", json={"window": "0x1a", **action})
             assert r.status_code == 200 and r.get_json() == {"ok": True, "action": action}
-            assert events == [("sleep", value / 1000)]
-        # A later malformed delay must prevent both earlier input and sleeping.
+            assert events == [("wait", value / 1000)]
+        # A later malformed delay must prevent both earlier input and waiting.
         for value in (None, True, -1, "1000", [], float("nan"), float("inf"), 10**400):
             events.clear()
             r = c.post("/act", json={"window": "0x1a", "actions": [
@@ -480,10 +519,10 @@ def test_act_delay():
         assert r.status_code == 409 and r.get_json()["completed"] == [] and events == []
         r = c.post("/act", json={"window": "0x1a", "actions": actions[1:]})
         assert r.status_code == 409 and r.get_json()["completed"] == actions[1:2]
-        assert r.get_json()["failed_index"] == 1 and events == [("sleep", 1.0)]
+        assert r.get_json()["failed_index"] == 1 and events == [("wait", 1.0)]
         assert not _bridge._LOCK.locked()
     finally:
-        _bridge.time.sleep = sleep
+        Interrupt.wait = wait
     print("PASS: delay waits in order under the batch lock, validates first and preserves progress")
 
 
@@ -516,19 +555,19 @@ def test_act_mapping():
     # Batch responses and failures echo frame coordinates, while non-pointer actions stay unchanged.
     actions = [{"type": "click", "x": 40, "y": 60},
                {"type": "delay", "miliseconds": 1000}, {"type": "key", "key": "enter"}]
-    with patch.object(_bridge.time, "sleep") as sleep:
+    with patch.object(Interrupt, "wait", return_value=False) as wait:
         r = c.post("/act", json={"window": "0x1a", "mapping": mapping, "actions": actions})
         expected = [{"type": "click", "x": 120, "y": 230}, *actions[1:]]
         assert r.status_code == 200 and r.get_json()["actions"] == expected
-        sleep.assert_called_once_with(1)
-        sleep.reset_mock()
+        wait.assert_called_once_with(1)
+        wait.reset_mock()
         failed = {"type": "click", "x": -202, "y": 0}
         r = c.post("/act", json={"window": "0x1a", "mapping": mapping,
                                   "actions": [actions[0], failed, actions[1]]})
         assert r.status_code == 409 and r.get_json()["completed"] == expected[:1]
         assert r.get_json()["failed_action"] == {"type": "click", "x": -1, "y": 200}
         assert r.get_json()["failed_index"] == 1
-        sleep.assert_not_called()
+        wait.assert_not_called()
     print("PASS: server maps pointer coordinates once and echoes executed frame pixels")
 
 
@@ -541,8 +580,8 @@ def test_act_mapping_validation():
     for origin in (None, [], [0], [0, 0, 0], "0,0", [True, 0], ["1", 0],
                    [float("inf"), 0], [10**400, 0]):
         invalid.append({"scale": 1, "origin": origin})
-    sleep = _bridge.time.sleep
-    _bridge.time.sleep = lambda _: (_ for _ in ()).throw(AssertionError("must not wait"))
+    wait = Interrupt.wait
+    Interrupt.wait = lambda *_: (_ for _ in ()).throw(AssertionError("must not wait"))
     try:
         for mapping in invalid:
             r = c.post("/act", json={"window": "0x1a", "mapping": mapping, "actions": [
@@ -557,7 +596,7 @@ def test_act_mapping_validation():
             assert r.status_code == 400 and "actions[1]" in r.get_json()["description"]
         assert not device.actions
     finally:
-        _bridge.time.sleep = sleep
+        Interrupt.wait = wait
     print("PASS: malformed mappings and non-finite converted points fail before input or waiting")
 
 
@@ -662,7 +701,258 @@ def test_profiles():
     print("PASS: /profiles serves the merged vocabulary, and 404s an unknown path")
 
 
+def shared(**fakes):
+    """A client, its device, and the hands both share."""
+    device = FakeDevice(None)
+    hands = SharedHands(Control(), FakeWatch, fake_agent)
+    app = make_app(hands=hands, device_factory=lambda _: device, window_lister=lambda: WINDOWS,
+                   frame_provider=lambda _: (0, 0, 100, 100), **fakes)
+    return app.test_client(), device, hands
+
+
+KEY_ONLY = {"type": "key", "key": "a"}
+KEY = {"window": "0x1a", **KEY_ONLY}
+
+
+def test_control_routes():
+    c, device, hands = shared()
+    assert c.get("/control").get_json() == {"state": "running", "look_needed": False}
+    for path, state in (("/stop", "stopped"), ("/takeover", "stopped"), ("/resume", "running"),
+                        ("/takeover", "user_took_over"), ("/stop", "stopped"),
+                        ("/resume", "running")):
+        r = c.post(path)
+        assert r.status_code == 200 and r.get_json()["state"] == state, (path, r.get_json())
+        assert c.get("/control").get_json() == r.get_json()
+    # A web page can send a bodiless POST without asking first, but never without its Origin.
+    c.post("/stop")
+    for path in ("/resume", "/stop", "/takeover"):
+        r = c.post(path, headers={"Origin": "https://example.test"})
+        assert r.status_code == 403 and r.is_json
+    assert c.get("/control").get_json()["state"] == "stopped"
+    print("PASS: stop, takeover, resume and control answer the state, and not to web pages")
+
+
+def test_paused_input_is_refused_and_looking_is_not():
+    for pause, reason in ((lambda c, h: c.post("/stop"), "stopped"),
+                          (lambda c, h: c.post("/takeover"), "user_took_over"),
+                          (lambda c, h: h.control.hand_moved(), "checking_with_user")):
+        c, device, hands = shared(controls_reader=lambda *_: {"supported": False, "controls": []})
+        pause(c, hands)
+        for path, body in (("/act", KEY), ("/act", {"window": "0x1a", "actions": [KEY_ONLY]}),
+                           ("/screenshot", {"window": "0x1a", "raise": True})):
+            r = c.post(path, json=body)
+            answer = r.get_json()
+            assert r.status_code == 423 and answer["reason"] == reason, (path, answer)
+            assert {"error", "description"} <= answer.keys()
+            assert ("quiet_until" in answer) == (reason == "checking_with_user"), answer
+        for path in ("screenshot", "downscaleshot", "upscaleshot?x1=0&y1=0&x2=9&y2=9", "controls",
+                     "pointer"):
+            join = "&" if "?" in path else "?"
+            assert c.get(f"/{path}{join}window=0x1a").status_code == 200, path
+        assert c.get("/windows").status_code == 200
+        assert not device.actions
+
+        c.post("/resume")
+        r = c.post("/act", json=KEY)
+        assert r.status_code == 409 and "new capture" in r.get_json()["description"]
+        assert c.get("/control").get_json()["look_needed"] is True
+        assert c.get("/upscaleshot?window=0x1a").status_code == 400
+        c.get("/controls?window=0x1a")
+        assert c.post("/act", json=KEY).status_code == 409, "a failed capture shows nothing"
+        assert c.get("/downscaleshot?window=0x1a").status_code == 200
+        assert c.post("/act", json=KEY).status_code == 200 and device.actions == [KEY_ONLY]
+    print("PASS: a pause refuses input with its reason, never looking, and then wants a new look")
+
+
+def test_raising_after_a_pause_is_part_of_looking():
+    c, device, hands = shared()
+    c.post("/stop")
+    c.post("/resume")
+    with patch.object(Interrupt, "wait", lambda *_: False):
+        assert c.post("/screenshot", json={"window": "0x1a", "raise": True}).status_code == 200
+    assert [a["type"] for a in device.actions] == ["hover"]
+    assert c.post("/act", json=KEY).status_code == 200
+
+    def taken_over(_action):
+        hands.watch.press()
+        raise _bridge.Interrupted
+
+    device.act = taken_over
+    r = c.post("/screenshot", json={"window": "0x1a", "raise": True})
+    assert r.status_code == 423 and r.get_json()["reason"] == "user_took_over"
+    print("PASS: a raising capture needs no earlier look, and ends when Alvi takes over")
+
+
+def test_task_routes():
+    c, device, hands = shared()
+    assert c.post("/act", json=KEY).status_code == 200, "a caller that knows nothing of tasks"
+    r = c.post("/task", json={"owner": "joro", "pid": 12, "session": "s1"})
+    assert r.status_code == 200 and set(r.get_json()) == {"task_id"}
+    task = r.get_json()["task_id"]
+    assert c.get("/control").get_json()["owner"] == "joro"
+    held = hands.control.reservation
+    assert (held.pid, held.session) == (12, "s1")
+
+    refused = [c.post("/task", json={"owner": "second"}), c.post("/act", json=KEY),
+               c.post("/act", json={**KEY, "task_id": "other"}),
+               c.post("/screenshot", json={"window": "0x1a", "raise": True})]
+    for r in refused:
+        assert r.status_code == 409 and r.get_json()["owner"] == "joro", r.get_json()
+    assert len(device.actions) == 1
+    assert c.post("/act", json={**KEY, "task_id": task}).status_code == 200
+    assert device.actions[-1] == KEY_ONLY, "the task id is not part of the action"
+    with patch.object(Interrupt, "wait", lambda *_: False):
+        assert c.post("/screenshot", json={"window": "0x1a", "raise": True,
+                                           "task_id": task}).status_code == 200
+    assert c.get("/screenshot?window=0x1a").status_code == 200, "looking needs no reservation"
+
+    assert c.delete("/task/other").status_code == 404
+    assert c.delete(f"/task/{task}").status_code == 200
+    assert c.delete(f"/task/{task}").status_code == 404
+    assert c.delete("/task").status_code == 404
+    c.post("/task", json={"owner": "stuck"})
+    assert c.delete("/task", headers={"Origin": "http://evil.example"}).status_code == 403
+    assert c.delete("/task").get_json() == {"released": True}
+    assert "owner" not in c.get("/control").get_json()
+    assert c.post("/act", json={**KEY, "task_id": task}).status_code == 409, "it has ended"
+    assert c.post("/act", json=KEY).status_code == 200
+
+    for body in ({}, {"owner": ""}, {"owner": 5}, {"owner": "x", "pid": "12"},
+                 {"owner": "x", "pid": True}, {"owner": "x", "pid": 0}, {"owner": "x", "pid": 404},
+                 {"owner": "x", "session": 1}, []):
+        assert c.post("/task", json=body).status_code == 400, body
+    assert c.post("/task", data="owner=x").status_code == 415
+    for bad in (5, "", []):
+        assert c.post("/act", json={**KEY, "task_id": bad}).status_code == 400
+    assert hands.control.reservation is None
+
+    hands.watch.error = RuntimeError("the input listener could not start")
+    for r in (c.post("/task", json={"owner": "x"}), c.post("/act", json=KEY)):
+        assert r.status_code == 409 and "listener" in r.get_json()["description"]
+    print("PASS: one task holds the input, by its id, until it is released")
+
+
+def test_a_lost_listener_stops_the_batch():
+    c, device, hands = shared()
+    hands.watch.after_action = hands.watch.lost
+    r = c.post("/act", json={"window": "0x1a", "actions": [KEY_ONLY, KEY_ONLY]})
+    body = r.get_json()
+    assert r.status_code == 423 and body["reason"] == "checking_with_user" and body["quiet_until"]
+    assert body["completed"] == [KEY_ONLY] == device.actions and body["failed_index"] == 1
+    print("PASS: a listener that missed our own input pauses the rest of the batch")
+
+
+def test_a_stop_ends_whatever_is_running():
+    """The real body and input layer on a fake desk, stopped over HTTP in the middle."""
+    long_text = "a" * 100_000
+    delay = {"type": "delay", "miliseconds": 60_000}
+    hold = {"type": "key_hold", "key": "ctrl+w", "seconds": 5}
+    typing = {"type": "type", "text": long_text}
+    drag = {"type": "drag", "x": 1, "y": 1, "x2": 90, "y2": 90}
+    for body, begun_at in (
+            (delay, 0), (hold, 2), (typing, 50), (drag, 1),
+            ({"actions": [KEY_ONLY, delay, KEY_ONLY]}, 1),
+            ({"actions": [KEY_ONLY] * 1000}, 3)):
+        begun = threading.Event()
+
+        class SlowDesk(Desk):
+            def send(self, events, begun=begun, begun_at=begun_at):
+                accepted = super().send(events)
+                time.sleep(0.001)
+                if self.sends >= begun_at:
+                    begun.set()
+                return accepted
+
+        desk = SlowDesk()
+        desk.PAUSE = 0.01
+        hands = SharedHands(Control(), FakeWatch, fake_agent)
+
+        def body_for(_hwnd, desk=desk):
+            device = _bridge.WindowsDevice(hwnd=0x1A)
+            device._require_host = device._ensure_foreground = lambda: None
+            device._ensure_pointer_in_frame = lambda: None
+            device._frame_rect = lambda: (0, 0, 100, 100)
+            device._target_rect = lambda: (0, 0, 100, 100)
+            device._get_input = lambda: HostInput(bind=desk, send=desk.send, sent=device.sent,
+                                                  interrupt=device.interrupt)
+            return device
+
+        app = make_app(hands=hands, device_factory=body_for, window_lister=lambda: WINDOWS)
+        answers = []
+
+        def act(app=app, body=body, answers=answers):
+            answers.append(app.test_client().post("/act", json={"window": "0x1a", **body}))
+
+        thread = threading.Thread(target=act)
+        thread.start()
+        if begun_at:
+            assert begun.wait(5)
+        else:
+            while not hands.watch.on:
+                time.sleep(0.001)
+        stopped = time.perf_counter()
+        assert app.test_client().post("/stop").status_code == 200
+        thread.join(5)
+        took = time.perf_counter() - stopped
+        name = body.get("type", "batch")
+        assert answers and took < 0.5, (name, took)
+        answer = answers[0].get_json()
+        assert answers[0].status_code == 423 and answer["reason"] == "stopped", (name, answer)
+        assert not desk.down, (name, desk.down)
+        assert not hands.watch.on and hands.watch.sent == len(desk.tags)
+        if "actions" in body:
+            done = len(answer["completed"])
+            assert answer["ok"] is False and answer["failed_index"] == done >= 1
+            assert answer["completed"] == body["actions"][:done]
+            assert answer["failed_action"] == body["actions"][done]
+        else:
+            assert "completed" not in answer
+    print("PASS: a stop ends a delay, a hold, typing, a drag and a batch, with nothing pressed")
+
+
+def test_controls_route():
+    asked = []
+
+    def reader(hwnd, origin):
+        asked.append((hwnd, origin))
+        return {"supported": True, "controls": [], "limit_reached": "time"}
+
+    c, _, _ = shared(controls_reader=reader)
+    r = c.get("/controls?window=0x1a")
+    assert r.status_code == 200 and r.get_json()["limit_reached"] == "time"
+    assert c.get("/controls?title=party").status_code == 200
+    assert asked == [(0x1A, (0, 0))] * 2
+    assert c.get("/controls").status_code == 400
+    assert c.get("/controls?window=0xff").status_code == 404
+
+    def missing(*_):
+        raise _bridge.ControlsUnavailable("reading controls needs the uiautomation package")
+
+    r = shared(controls_reader=missing)[0].get("/controls?window=0x1a")
+    assert r.status_code == 503 and "uiautomation" in r.get_json()["description"]
+    print("PASS: /controls reads the selected window in frame pixels, and says when it cannot")
+
+
+def test_agent_watcher_configuration():
+    seen = []
+    with patch.object(_bridge, "AgentAlive", lambda *args: seen.append(args)), \
+            patch.dict(_bridge.os.environ, {"BRYES_ACTIVITY_CLAIMS": "C:/claims"}):
+        _bridge._agent_alive(5, "s")
+        del _bridge.os.environ["BRYES_ACTIVITY_CLAIMS"]
+        _bridge._agent_alive(5, "s")
+    assert seen == [(5, "s", "C:/claims"), (5, "s", None)], seen
+    print("PASS: the claims folder comes from one variable, and is optional")
+
+
 if __name__ == "__main__":
+    test_control_routes()
+    test_paused_input_is_refused_and_looking_is_not()
+    test_raising_after_a_pause_is_part_of_looking()
+    test_task_routes()
+    test_a_lost_listener_stops_the_batch()
+    test_a_stop_ends_whatever_is_running()
+    test_controls_route()
+    test_agent_watcher_configuration()
     test_target_resolver()
     test_target_routes()
     test_focused_capture()

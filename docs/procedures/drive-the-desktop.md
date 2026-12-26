@@ -31,7 +31,7 @@ python api/bridge-windows.py
 
 The input gate must be enabled in the **server's** environment. Capture needs no gate;
 `/locate` alone needs `OPENROUTER_API_KEY`. Keep the unauthenticated server on trusted
-loopback, use one driver at a time, and do not restart or stop a shared process without
+loopback and do not restart or stop a shared process without
 authorization.
 
 Read `input_ready` in the answer, not just `ok`. When it is false, `reason` says why input
@@ -39,6 +39,18 @@ cannot work (the input gate is off, the input library cannot be loaded, or the d
 or showing a secure prompt): report that instead of acting. An answer without `input_ready` comes
 from an older server and says nothing about input. True does not promise that a particular window
 will accept it, so still verify each action.
+
+Then reserve the mouse and keyboard for the whole task, saying who you are and what for:
+
+```powershell
+python api/bridge_client.py reserve "Joro: fill in the form"
+$env:BRIDGE_TASK = "<task_id it printed>"
+```
+
+If each of your commands runs in a new shell, pass `--task <task_id>` before every command instead.
+A 409 names the `owner` who holds the input: wait or report it, never work around it. The reservation
+ends by itself when your process ends. If the server is set up to follow activity claims, it also
+ends when your turn does, so when a 409 says the task no longer holds the input, reserve again.
 
 ## 2. Select the target
 
@@ -60,6 +72,16 @@ Refresh the window list when switching to a dialog or another window; never reus
 handle from an old session. Profiles guide you, but are not automatically fed to `/locate`.
 
 ## 3. Observe
+
+Where text is enough, read the window's controls first. It is faster and exact, and changes nothing:
+
+```powershell
+python api/bridge_client.py controls
+```
+
+Each control has its role, name, value and `rect` in original frame pixels, so its centre can be used
+in an action without `--from`. `supported:false` means the application publishes nothing: use images.
+`limit_reached` means there may be more. After a pause, reading controls does not replace the capture.
 
 ```powershell
 python api/bridge_client.py shot overview --raise
@@ -109,7 +131,8 @@ python api/bridge_client.py act --json '{"actions":[{"type":"key","key":"enter"}
 
 There is no automatic settling delay. Use an explicit `delay` action when needed, with
 `miliseconds` spelled exactly so. A delay waits; it does not check readiness. A batch holds
-one Bridge lock, including delays, but does not block human input or other applications.
+one Bridge lock, including delays. It does not block other applications, and the user's own input
+interrupts it.
 One mapping applies to every pointer action in a batch, so all its points must come from
 the same image. If an earlier action changes the layout, capture again instead of batching
 the next pointer action. Keep the full request within the client's 60-second timeout.
@@ -123,10 +146,29 @@ If you need model-assisted location, `locate "<target description>"` proposes fr
 coordinates from a fresh capture. Check them visually before acting, especially for small
 controls. Those points are already frame coordinates: do not attach a screenshot mapping.
 
-## 5. Handle failure and finish
+## 5. When the user steps in
+
+The user can take the mouse or keyboard at any moment, and that always wins. The Bridge then answers
+423, drops the rest of the action, and refuses input. `reason` says what happened:
+
+| `reason` | What to do |
+|---|---|
+| `checking_with_user` | The mouse moved, perhaps by accident. Ask the user: "The mouse moved. Did you mean to take over?" Yes: run `takeover`. No: run `resume`. While waiting, read `control` now and then. After one quiet minute it returns to `running` by itself, and you may go on. |
+| `user_took_over` | Stop, say where you are, and wait until the user tells you to continue. Then run `resume`. |
+| `stopped` | The same as `user_took_over`. |
+
+**Never run `resume` on your own judgement.** The Bridge cannot tell who called it, so this rule is
+what keeps the user in control. A silent or idle user has not said continue; only the quiet minute of
+`checking_with_user` ends without an answer. If the user asks you to stop, run `stop` first and
+answer second.
+
+After any pause, take a new capture, look at it, and decide again. The interrupted action is not
+finished for you, and part of it may have been done. The Bridge answers 409 until that capture exists.
+
+## 6. Handle failure and finish
 
 Read the JSON error before retrying. Invalid fields return 400, missing targets 404,
-ambiguous titles or refused input 409, and non-JSON POST bodies 415. Other failures are
+ambiguous titles or refused input 409, paused input 423, and non-JSON POST bodies 415. Other failures are
 listed in the [Bridge reference](../../api/README-Bridge.md#endpoints).
 
 A batch stops at its first execution failure: `completed` lists the finished prefix,
@@ -140,14 +182,17 @@ higher Windows integrity level than Python.
 
 Report visible results separately from persistence. Compile success does not prove an
 asset was saved, and closing settings does not prove they persisted. Save only when
-authorized and verify the application state or resulting file. Leave shared processes
+authorized and verify the application state or resulting file. When the task is done, or you give up,
+run `release`. Leave shared processes
 running; stop only processes you started and know you own.
 
 ## Alternative: let BRYES decide
 
-For whole-goal delegation instead of direct driving, use the separate
-[Task API](../../api/README.md) or pass `WindowsDevice(hwnd=<verified handle>)` to
-`agent.loop.run()`. These run BRYES's own Brain and need the model key as well as the
-host-input gate. The Task API's `window` is a title substring, not a handle.
-Shell execution through those paths needs its separate `BRYES_ALLOW_HOST_SHELL` gate;
-the Bridge itself has no shell endpoint. The same authorization and verification rules apply.
+For whole-goal delegation instead of direct driving, pass `WindowsDevice(hwnd=<verified handle>)`
+to `agent.loop.run()`. It runs BRYES's own Brain and needs the model key as well as the host-input
+gate. Shell execution through that path needs its separate `BRYES_ALLOW_HOST_SHELL` gate; the Bridge
+itself has no shell endpoint. The same authorization and verification rules apply.
+
+It does not obey stop, takeover or the reservation, so use it only while the user is not sharing the
+desktop with another agent. The [Task API](../../api/README.md), which wraps the same loop, is
+obsolete: do not start new work on it.
