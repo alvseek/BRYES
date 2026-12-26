@@ -1,15 +1,19 @@
-"""BRYES - the host frame and the window rule, model-free (SP-2, R9 and R10).
+"""BRYES - the host frame, the window rule and the focus guard, model-free.
 
     python devices/test_host_frame.py
 
 Geometry is injected, so this runs on any desk and on CI: `monitor_rect` and `find_window` are
 replaced with fixed answers, and ImageGrab is replaced with a recorder. What is asserted is the
 behaviour a wrong frame would break: the frame is the target's monitor, the coordinate origin is
-that monitor's corner, and a host run cannot start without a target.
+that monitor's corner, and a host run cannot start without a target. The focus guard runs
+against a fake Windows API, so no input is sent and no window moves.
 """
+import ctypes
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -122,7 +126,106 @@ def test_host_run_without_a_target_is_refused():
     print("PASS: a host run without a window is refused; with one it is built")
 
 
+TARGET, OTHER = 4242, 999
+
+
+class FakeUser32:
+    """The user32 calls the focus guard makes, on a fake clock. The target is in front `delay`
+    seconds after the first SetForegroundWindow; with delay=None it never is."""
+
+    def __init__(self, delay=0.0):
+        self.delay, self.clock, self.due = delay, 0.0, None
+        self.calls, self.inputs = [], []
+
+    def sleep(self, seconds):
+        self.clock += seconds
+
+    def GetForegroundWindow(self):
+        return TARGET if self.due is not None and self.clock >= self.due else OTHER
+
+    def GetWindow(self, hwnd, _command):
+        return 0
+
+    def GetWindowThreadProcessId(self, _hwnd, _pid):
+        return 7
+
+    def AttachThreadInput(self, _mine, _other, _attach):
+        self.calls.append("AttachThreadInput")
+        return 0                                   # refused, as with Calculator in front
+
+    def BringWindowToTop(self, _hwnd):
+        return 1
+
+    def SetFocus(self, _hwnd):
+        return 0
+
+    def SendInput(self, count, pointer, size):
+        self.calls.append("SendInput")
+        sent = pointer._obj
+        mouse = sent.mi
+        self.inputs.append((count, size, sent.type, mouse.dx, mouse.dy, mouse.mouseData,
+                            mouse.dwFlags))
+        return count
+
+    def SetForegroundWindow(self, hwnd):
+        self.calls.append("SetForegroundWindow")
+        if self.due is None and self.delay is not None:
+            self.due = self.clock + self.delay
+
+
+def with_fake_windows(user32, fn):
+    """Run `fn` with the module's Windows API and clock replaced by the fake."""
+    kernel32 = SimpleNamespace(GetCurrentThreadId=lambda: 1)
+    fake_ctypes = SimpleNamespace(
+        windll=SimpleNamespace(user32=user32, kernel32=kernel32),
+        byref=ctypes.byref, sizeof=ctypes.sizeof)
+    with patch.object(win, "ctypes", fake_ctypes), patch.object(win, "_IS_WINDOWS", True), \
+            patch.object(win, "time", SimpleNamespace(sleep=user32.sleep)):
+        fn()
+
+
+def test_raise_sends_a_still_mouse_move_then_asks_for_the_foreground():
+    user32 = FakeUser32()
+    with_fake_windows(user32, win.WindowsDevice(hwnd=TARGET)._ensure_foreground)
+    assert user32.calls == ["SendInput", "SetForegroundWindow"], user32.calls
+    # one INPUT_MOUSE event, MOUSEEVENTF_MOVE only, zero distance, no button or wheel
+    size = 40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28
+    assert user32.inputs == [(1, size, 0, 0, 0, 0, 0x0001)], user32.inputs
+    print("PASS: a raise is a zero-distance mouse move followed by SetForegroundWindow")
+
+
+def test_a_late_change_after_the_last_attempt_is_seen():
+    user32 = FakeUser32(delay=0.1)          # measured: every change landed within 150 ms
+    device = win.WindowsDevice(hwnd=TARGET)
+    with_fake_windows(user32, lambda: device._ensure_foreground(attempts=1))
+    assert user32.calls.count("SetForegroundWindow") >= 1
+    print("PASS: a foreground change that lands late after the last attempt counts")
+
+
+def test_a_window_that_cannot_be_raised_is_refused_and_nothing_is_typed():
+    user32 = FakeUser32(delay=None)
+    pressed = []
+    device = win.WindowsDevice(hwnd=TARGET, input=SimpleNamespace(press=pressed.append))
+    device._require_host = lambda: None            # the gate has its own tests
+
+    def refused():
+        try:
+            device.clear_field()
+        except RuntimeError as e:
+            assert "could not bring the target window" in str(e), str(e)
+        else:
+            raise AssertionError("input was allowed with another window in front")
+
+    with_fake_windows(user32, refused)
+    assert user32.calls == ["SendInput", "SetForegroundWindow"] * 3, user32.calls
+    assert pressed == [], pressed
+    print("PASS: a window that cannot be raised is refused and no key reaches another one")
+
+
 if __name__ == "__main__":
+    test_raise_sends_a_still_mouse_move_then_asks_for_the_foreground()
+    test_a_late_change_after_the_last_attempt_is_seen()
+    test_a_window_that_cannot_be_raised_is_refused_and_nothing_is_typed()
     test_frame_is_the_monitor_and_the_origin_follows_it()
     test_no_target_keeps_the_whole_desktop()
     test_a_vanished_window_raises_instead_of_changing_shape()

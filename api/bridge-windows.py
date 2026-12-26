@@ -3,7 +3,7 @@
 No Brain, no goal, no loop. The caller lists the windows, screenshots one, points at a thing
 by description, and acts at a pixel; BRYES does as it is told and reports what is there.
 
-  GET  /health                            -> {ok: true}
+  GET  /health                            -> {ok, input_ready, reason?}
   GET  /windows                           -> {frame: {origin, size}, windows: [{id, title, rect,
                                               image_rect, foreground, ...}]}
   GET  /pointer[?window=<id>]             -> {x, y}, plus window-relative fields when selected
@@ -32,6 +32,7 @@ refusing every non-JSON content type is what keeps a page in a tab from clicking
 Run: python api/bridge-windows.py  ->  http://127.0.0.1:8110
 """
 import ctypes
+import importlib
 import io
 import math
 import re
@@ -47,7 +48,12 @@ from flask import Flask, abort, jsonify, request, send_file  # noqa: E402
 from PIL import Image  # noqa: E402
 from werkzeug.exceptions import HTTPException  # noqa: E402
 
-from devices.windows import WindowsDevice, monitor_rect, pointer_in_rect  # noqa: E402
+from devices.windows import (  # noqa: E402
+    WindowsDevice,
+    host_allowed,
+    monitor_rect,
+    pointer_in_rect,
+)
 from eyes.client import locate as eyes_locate  # noqa: E402
 from profiles import load_profiles, profile_exists  # noqa: E402
 
@@ -100,6 +106,39 @@ def list_windows_with_handles():
 
     user32.EnumWindows(enum_proc(collect), 0)
     return out
+
+
+def desktop_locked():
+    """True when the desktop taking input is not the user's own: the lock screen, or a secure
+    prompt. Only reads: it opens the input desktop, asks its name and closes it.
+    """
+    user32 = ctypes.WinDLL("user32")          # private, so these prototypes stay here
+    user32.OpenInputDesktop.restype = wintypes.HANDLE
+    user32.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                                 wintypes.DWORD, ctypes.c_void_p]
+    user32.CloseDesktop.argtypes = [wintypes.HANDLE]
+    desktop = user32.OpenInputDesktop(0, False, 0x0001)          # DESKTOP_READOBJECTS
+    if not desktop:
+        return True                           # a locked desktop refuses to be opened
+    try:
+        name = ctypes.create_unicode_buffer(64)
+        read = user32.GetUserObjectInformationW(desktop, 2, name, ctypes.sizeof(name), None)  # UOI_NAME
+        return not read or name.value.lower() != "default"
+    finally:
+        user32.CloseDesktop(desktop)
+
+
+def input_block_reason():
+    """Why every action would fail although the server answers, or None when input can work."""
+    if not host_allowed():
+        return "BRYES_ALLOW_HOST is not set in the Bridge's environment"
+    try:
+        importlib.import_module("devices.host_input")       # what act() loads, pyautogui and all
+    except Exception as exc:                  # pyautogui can fail with more than ImportError
+        return f"the input library cannot be loaded: {exc}"
+    if desktop_locked():
+        return "the desktop is locked or showing a secure prompt"
+    return None
 
 
 def _device_factory(hwnd):
@@ -278,7 +317,10 @@ def make_app(device_factory=None, locator=None, window_lister=None, frame_provid
 
     @app.get("/health")
     def health():
-        return jsonify({"ok": True})
+        reason = input_block_reason()
+        if reason is None:
+            return jsonify({"ok": True, "input_ready": True})
+        return jsonify({"ok": True, "input_ready": False, "reason": reason})
 
     @app.get("/windows")
     def windows():

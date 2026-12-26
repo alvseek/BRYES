@@ -32,7 +32,13 @@ python api/bridge-windows.py
 The input gate must be enabled in the **server's** environment. Capture needs no gate;
 `/locate` alone needs `OPENROUTER_API_KEY`. Keep the unauthenticated server on trusted
 loopback, use one driver at a time, and do not restart or stop a shared process without
-authorization. Health proves only that HTTP answers, not that input works.
+authorization.
+
+Read `input_ready` in the answer, not just `ok`. When it is false, `reason` says why input
+cannot work (the input gate is off, the input library cannot be loaded, or the desktop is locked
+or showing a secure prompt): report that instead of acting. An answer without `input_ready` comes
+from an older server and says nothing about input. True does not promise that a particular window
+will accept it, so still verify each action.
 
 ## 2. Select the target
 
@@ -127,8 +133,10 @@ A batch stops at its first execution failure: `completed` lists the finished pre
 `failed_index` is zero-based, and later actions do not run. The failed action may have
 partially executed; nothing is rolled back. A timeout does not cancel server execution.
 In either case, observe the desktop before deciding what remains. Never replay the entire
-request blindly. If input completes without visible effect, check control focus and
-whether the target runs at a higher Windows integrity level than Python.
+request blindly. A 409 saying the window could not be brought to the foreground means the Bridge
+withheld that action's clicks and keys; check what is in front and whether the desktop is locked.
+If input completes without visible effect, check control focus and whether the target runs at a
+higher Windows integrity level than Python.
 
 Report visible results separately from persistence. Compile success does not prove an
 asset was saved, and closing settings does not prove they persisted. Save only when

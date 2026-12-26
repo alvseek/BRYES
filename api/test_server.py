@@ -111,8 +111,8 @@ def test_window_field():
     c = _client(stub)
     check("window on a non-host body -> 400",
           c.post("/tasks", json={"goal": "g", "device": "linux", "window": "Unreal"}).status_code == 400)
-    check("window with no device -> 400",
-          c.post("/tasks", json={"goal": "g", "window": "Unreal"}).status_code == 400)
+    check("window with no device -> 202 (it selects the host body)",
+          c.post("/tasks", json={"goal": "g", "window": "Unreal"}).status_code == 202)
     check("windows is a known device name",
           c.post("/tasks", json={"goal": "g", "device": "windows"}).status_code != 400)
 

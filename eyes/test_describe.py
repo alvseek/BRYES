@@ -41,7 +41,10 @@ def test_crop():
 def test_box_parsing():
     frame = _png(200, 200)
     ec._ask = lambda *a, **k: "50,60,150,160"
-    assert ec.box(frame, "x") == (50, 60, 150, 160)
+    # The reply is in Qwen2.5-VL's resized grid, so box() rescales it (see box()). A side is
+    # rounded to a multiple of 28: 200 / 28 = 7.14 -> 7 * 28 = 196, so the scale is 200/196:
+    #   50 -> 51.02 -> 51    60 -> 61.22 -> 61    150 -> 153.06 -> 153    160 -> 163.27 -> 163
+    assert ec.box(frame, "x") == (51, 61, 153, 163)
     ec._ask = lambda *a, **k: "no numbers here"
     assert ec.box(frame, "x") is None                    # unparseable
     ec._ask = lambda *a, **k: "only two 12 34"

@@ -13,7 +13,7 @@ flowchart TD
     B -->|No| D["Confirm the task is authorised<br/>this is the user's own desktop"]
     D --> E{"Is the eyes-and-hands tool<br/>already running?"}
     E -->|No| E1["Start it, allowing it to act"]
-    E -->|Yes| E2["Check that it answers<br/>an answer is not proof it can act"]
+    E -->|Yes| E2["Ask whether it answers<br/>and whether it is ready to act"]
     E1 --> E2
     E2 --> E3{"Can it both see the screen<br/>and act on it?"}
     E3 -->|See only| E4["Only looking is allowed<br/>so the job cannot be finished"]
@@ -40,8 +40,9 @@ flowchart TD
 ## Two abilities, not one
 
 Connecting is not a single switch. The tool has to be running, and it has to be allowed to act
-as well as see. A healthy answer only proves it is talking. When only seeing is possible, the
-job cannot be finished, and the gap is reported rather than worked around.
+as well as see. The tool says which: whether it answers, whether it is ready to act and, if not,
+why. Ready does not promise that the application will accept an action. When only seeing is
+possible, the job cannot be finished, and the gap is reported rather than worked around.
 
 ## The rules that hold at every step
 

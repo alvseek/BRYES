@@ -13,6 +13,7 @@ import json
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from PIL import Image
@@ -257,11 +258,9 @@ def test_error_contract():
     print("PASS: errors remain JSON, classify failures, and hide unexpected exception details")
 
 
-def test_health_and_windows():
+def test_windows():
     app, _ = build()
     c = app.test_client()
-    r = c.get("/health")
-    assert r.status_code == 200 and r.get_json() == {"ok": True}
     r = c.get("/windows")
     got = r.get_json()["windows"]
     assert r.status_code == 200 and len(got) == 2
@@ -270,7 +269,64 @@ def test_health_and_windows():
     # screen rect minus the frame origin: this is the space a click is measured in
     assert got[0]["image_rect"] == [100, 50, 2020, 1090], got[0]["image_rect"]
     assert got[0]["frame"] == {"origin": [-100, -50], "size": [1920, 1080]}
-    print("PASS: /health and /windows answer from the injected lister, with frame-space rects")
+    print("PASS: /windows answers from the injected lister, with frame-space rects")
+
+
+def test_health():
+    c = build()[0].test_client()
+    loaded = []
+
+    def health(allowed=True, locked=False, load_error=None):
+        def load(name):
+            loaded.append(name)
+            if load_error:
+                raise load_error
+
+        with patch.object(_bridge, "host_allowed", lambda: allowed), \
+                patch.object(_bridge, "desktop_locked", lambda: locked), \
+                patch.object(_bridge.importlib, "import_module", load):
+            r = c.get("/health")
+        assert r.status_code == 200
+        return r.get_json()
+
+    assert health() == {"ok": True, "input_ready": True}
+    assert loaded == ["devices.host_input"]
+    for kwargs, words in (
+            ({"allowed": False}, "BRYES_ALLOW_HOST"),
+            ({"load_error": ImportError("No module named 'pyautogui'")}, "No module named"),
+            ({"load_error": OSError("no display")}, "input library cannot be loaded"),
+            ({"locked": True}, "locked")):
+        body = health(**kwargs)
+        assert set(body) == {"ok", "input_ready", "reason"}, body
+        assert body["ok"] is True and body["input_ready"] is False, body
+        assert words in body["reason"], body
+    print("PASS: /health says whether input can work, and why not")
+
+
+def test_desktop_locked():
+    def fake_user32(handle, name, read, closed):
+        def information(_desktop, _index, buf, _size, _needed):
+            buf.value = name
+            return read
+
+        def open_input(*_):
+            return handle
+
+        def close(desktop):
+            closed.append(desktop)
+
+        # functions, not lambdas in a dict: they accept the restype/argtypes the code assigns
+        return SimpleNamespace(OpenInputDesktop=open_input,
+                               GetUserObjectInformationW=information, CloseDesktop=close)
+
+    for handle, name, read, locked in ((5, "Default", 1, False), (None, "", 1, True),
+                                       (5, "Winlogon", 1, True), (5, "", 0, True)):
+        closed = []
+        user32 = fake_user32(handle, name, read, closed)
+        with patch.object(_bridge.ctypes, "WinDLL", return_value=user32):
+            assert _bridge.desktop_locked() is locked, (handle, name, read)
+        assert closed == ([handle] if handle else []), closed
+    print("PASS: only the user's own input desktop counts as unlocked")
 
 
 def test_screenshot():
@@ -612,7 +668,9 @@ if __name__ == "__main__":
     test_focused_capture()
     test_focus_capture_lock()
     test_error_contract()
-    test_health_and_windows()
+    test_windows()
+    test_health()
+    test_desktop_locked()
     test_screenshot()
     test_downscaleshot()
     test_upscaleshot()

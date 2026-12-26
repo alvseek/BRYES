@@ -72,6 +72,23 @@ class _MONITORINFO(ctypes.Structure):
                 ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
 
 
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
+                ("dwExtraInfo", ctypes.c_size_t)]
+
+
+class _INPUT(ctypes.Structure):
+    """SendInput's INPUT. The mouse member is the largest of its union, so the size is right."""
+
+    _fields_ = [("type", wintypes.DWORD), ("mi", _MOUSEINPUT)]
+
+
+# How long each raise gets to land: 15 looks, 20 ms apart. Measured: every change within 150 ms.
+_FOCUS_LOOKS = 15
+_FOCUS_LOOK_GAP = 0.02
+
+
 def foreground_is_target(foreground, target, owner_of, limit=8):
     """True when the target holds focus, or a window it owns does.
 
@@ -123,35 +140,21 @@ def safe_point(frame, target=None):
 
 
 def _raise_window(hwnd):
-    """Bring `hwnd` to the foreground, including from a background process.
+    """Ask Windows to bring `hwnd` to the foreground, including from a background process.
 
-    Windows refuses `SetForegroundWindow` to a process that does not already own the
-    foreground, which is exactly the bridge's situation: it is started by a terminal and never
-    holds focus. Attaching to the current foreground thread's input queue for the length of the
-    call is the documented way around that, and it leaves nothing attached afterwards.
+    Windows honours `SetForegroundWindow` from the process that sent the last input, and the
+    bridge is started by a terminal and never holds focus. So it first sends a mouse move of
+    zero distance: no pointer travel, no button, no key. It only asks, and the change can land a
+    moment later, so the caller looks for itself. Sends real input: gated paths only.
 
-    Measured 2026-10-28: without this, every action refused with "could not bring the target
-    window to the foreground" while another app held focus.
+    Measured 2026-12-26 with Calculator, Edge and two other windows: 17 of 17 switches this way,
+    against 11 of 23 by attaching to the foreground thread's input queue, which Windows refuses
+    with access denied while Calculator is in front.
     """
     user32 = ctypes.windll.user32
-    kernel32 = ctypes.windll.kernel32
+    nudge = _INPUT(type=0, mi=_MOUSEINPUT(dwFlags=0x0001))   # INPUT_MOUSE, MOUSEEVENTF_MOVE
+    user32.SendInput(1, ctypes.byref(nudge), ctypes.sizeof(_INPUT))
     user32.SetForegroundWindow(wintypes.HWND(hwnd))
-    if user32.GetForegroundWindow() == hwnd:
-        return True
-    foreground = user32.GetForegroundWindow()
-    if not foreground:
-        return False
-    other = user32.GetWindowThreadProcessId(wintypes.HWND(foreground), None)
-    mine = kernel32.GetCurrentThreadId()
-    attached = user32.AttachThreadInput(mine, other, True)
-    try:
-        user32.BringWindowToTop(wintypes.HWND(hwnd))
-        user32.SetForegroundWindow(wintypes.HWND(hwnd))
-        user32.SetFocus(wintypes.HWND(hwnd))
-    finally:
-        if attached:
-            user32.AttachThreadInput(mine, other, False)
-    return user32.GetForegroundWindow() == hwnd
 
 
 def monitor_rect(hwnd):
@@ -506,7 +509,10 @@ class WindowsDevice:
             if foreground_is_target(user32.GetForegroundWindow(), hwnd, owner_of):
                 return
             _raise_window(hwnd)
-            time.sleep(0.15)
+            for _ in range(_FOCUS_LOOKS):
+                time.sleep(_FOCUS_LOOK_GAP)
+                if foreground_is_target(user32.GetForegroundWindow(), hwnd, owner_of):
+                    return
         raise RuntimeError(
             f"could not bring the target window to the foreground after {attempts} attempts; "
             "refusing to act on whatever holds focus instead")

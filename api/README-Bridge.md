@@ -26,6 +26,14 @@ monitors. **Image coordinates** are positions in the frame, measured from that m
 top-left corner. Input actions use image coordinates; the Windows body translates them to screen
 coordinates.
 
+## Focus
+
+Before input, the Bridge makes sure the target window, or a window it owns such as an open menu,
+is in front. If it is not, the Bridge sends a mouse move of zero distance (no pointer travel, button
+or key), which lets this background process ask Windows for the foreground, and then waits up to
+about 300 ms for the change. After three attempts it refuses with 409 and never acts on another
+window. A window running as administrator is protected by Windows from a normal process.
+
 ## Endpoints
 
 Target-taking routes accept exactly one `window` (positive hexadecimal handle) or `title`
@@ -37,7 +45,7 @@ after selection, so refresh and verify the target rather than relying on a retry
 
 | Method | Endpoint | Description | Returns |
 |---|---|---|---|
-| GET | `/health` | Check whether the HTTP service is responding. | JSON: `ok`. |
+| GET | `/health` | Check whether the service answers and whether input can work. It sends no input. | JSON: `ok` (the server answers) and `input_ready`. When `input_ready` is false, `reason` says why: `BRYES_ALLOW_HOST` is not set in the server's environment, the input library cannot be loaded, or the desktop is locked or showing a secure prompt. |
 | GET | `/windows` | List targetable windows. | JSON: `windows`, each with `id`, `title`, `rect`, `image_rect`, `frame`, and `foreground`. |
 | GET | `/pointer` | Read the global pointer position; optionally add `?window=<id>` for window-relative details. No screenshot is taken or returned. | JSON: `x`, `y` in desktop coordinates. With a window ID, `image_x`, `image_y` are relative to the top-left of that window's monitor; `inside_frame` and `inside_window` indicate whether the pointer is inside that monitor and window. For example, monitor origin `(1920, 0)` and pointer `(2020, 50)` give image coordinates `(100, 50)`. |
 | GET | `/screenshot?window=<id>` | Capture the target's monitor at full resolution. | PNG image. |
