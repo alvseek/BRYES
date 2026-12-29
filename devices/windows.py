@@ -106,6 +106,13 @@ class Interrupted(RuntimeError):
 _FOCUS_LOOKS = 15
 _FOCUS_LOOK_GAP = 0.02
 
+# A list of suggestions opens over what lies below the field, and takes the click meant for that.
+# Measured 2026-12-28 in Chrome: it closes by itself 0.21 s after the text, unless something matches.
+_LIST_CLOSES = 0.4
+_LIST_LOOK_GAP = 0.02
+_PRESSES = {"click", "double_click", "right_click", "drag"}
+_TYPES = {"type", "key", "key_hold"}
+
 
 def foreground_is_target(foreground, target, owner_of, limit=8):
     """True when the target holds focus, or a window it owns does.
@@ -155,6 +162,41 @@ def safe_point(frame, target=None):
         if left <= cx < right and top <= cy < bottom:
             return (cx, cy)
     return ((left + right) // 2, (top + bottom) // 2)
+
+
+def _belongs_to(handle, target):
+    """True for a window other than the target that the target owns, directly or through others."""
+    def owner_of(window):
+        return ctypes.windll.user32.GetWindow(wintypes.HWND(window), 4)      # GW_OWNER
+
+    return bool(handle) and handle != target and foreground_is_target(handle, target, owner_of)
+
+
+def owned_popups(hwnd):
+    """The visible windows a window owns: its menus, lists and dialogs."""
+    if not _IS_WINDOWS or not hwnd:
+        return frozenset()
+    user32, found = ctypes.windll.user32, set()
+
+    def visit(handle, _lparam):
+        if user32.IsWindowVisible(wintypes.HWND(handle)) and _belongs_to(handle, hwnd):
+            found.add(handle)
+        return True
+
+    user32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(visit), 0)
+    return frozenset(found)
+
+
+def popup_at(x, y, hwnd):
+    """The window owned by `hwnd` that would take a click at this screen point, or None."""
+    if not _IS_WINDOWS or not hwnd:
+        return None
+    user32 = ctypes.WinDLL("user32")          # private, so these prototypes stay here
+    user32.WindowFromPoint.argtypes = [wintypes.POINT]
+    user32.WindowFromPoint.restype = user32.GetAncestor.restype = wintypes.HWND
+    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    top = user32.GetAncestor(user32.WindowFromPoint(wintypes.POINT(x, y)), 2)          # GA_ROOT
+    return top if _belongs_to(top, hwnd) else None
 
 
 def _raise_window(hwnd):
@@ -362,13 +404,16 @@ class WindowsDevice:
         so a capture-only caller never imports pyautogui.
 
         A caller that shares the desktop with a person sets `interrupt` and `sent` before it
-        acts; `HostInput` says what they are.
+        acts; `HostInput` says what they are. It also says which popups of the window the caller
+        has seen (`seen_popups`), and whether something was typed since (`typed`).
         """
         self._window = window
         self._hwnd = int(hwnd) if hwnd else None
         self._raise = raise_window
         self._input = input
         self.interrupt = self.sent = None
+        self.seen_popups = frozenset()
+        self.typed = False
 
     # ---- capability gates --------------------------------------------------------------
     def _require_host(self):
@@ -547,6 +592,33 @@ class WindowsDevice:
             f"could not bring the target window to the foreground after {attempts} attempts; "
             "refusing to act on whatever holds focus instead")
 
+    def _wait_for_suggestions(self, x, y):
+        """Do not let a list that typing opened swallow a press meant for what lies under it.
+
+        Only a popup of the target counts, that covers the point, that the caller has not seen, and
+        that came with typing. So a menu that a click opened, and a list the caller looked at, are
+        pressed as asked. It gets time to close by itself, then Escape, which closes such a list and
+        keeps the text. If it is still there, nothing is pressed.
+        """
+        def covering():
+            popup = popup_at(x, y, self._hwnd)
+            return popup is not None and popup not in self.seen_popups
+
+        if not self.typed:
+            return
+        for close in (None, "escape"):
+            if not covering():
+                return
+            if close:
+                self._get_input().press(close)
+            for _ in range(round(_LIST_CLOSES / _LIST_LOOK_GAP)):
+                time.sleep(_LIST_LOOK_GAP)
+                self._check_interrupt()
+                if not covering():
+                    return
+        raise RuntimeError("a list or window that opened while typing covers that point, and it does "
+                           "not close; look again before you click")
+
     # ---- capture -----------------------------------------------------------------------
     def grab_window(self):
         """The named window's rect only. For CAPTURE (lessons), never for driving.
@@ -587,6 +659,12 @@ class WindowsDevice:
         img.save(buf, "PNG")
         return buf.getvalue()
 
+    def grab_area(self, rect):
+        """One rectangle of the frame as a PIL image, in frame pixels and at full size."""
+        left, top, _right, _bottom = self._frame_rect()
+        x1, y1, x2, y2 = rect
+        return ImageGrab.grab(bbox=(left + x1, top + y1, left + x2, top + y2), all_screens=True)
+
     # ---- driving -----------------------------------------------------------------------
     def act(self, action):
         """One pointer/keyboard action, with image coordinates translated to screen ones."""
@@ -595,6 +673,11 @@ class WindowsDevice:
         inp = self._get_input()
         self._ensure_pointer_in_frame()
         self._ensure_foreground()
+        if verb in _PRESSES:
+            self._wait_for_suggestions(*self.screen_xy(action["x"], action["y"]))
+            self.typed = False
+        elif verb in _TYPES:
+            self.typed = True
 
         if verb == "hover":
             x, y = self.screen_xy(action["x"], action["y"])

@@ -33,11 +33,36 @@ python api/bridge_client.py release
 python api/bridge_client.py free      # end anybody's reservation; only when the user says so
 ```
 
+`controls --lines` prints one short line per control, `Button "Save" at 400,160`, with the point to click, what is
+checked, and what is out of view. Of a browser it lists only the page; `--all` adds the browser's own controls.
+`--match <text>` keeps only those that contain the text. `control --wait` returns once a question to the
+user is settled, which takes 30 seconds at most.
+
 `reserve` finds the agent's process by walking up from itself to the nearest `claude.exe` or
 `opencode.exe`, so the reservation ends when that agent does. Under another program, name the
 process with `--pid`. `--session` defaults to `CLAUDE_CODE_SESSION_ID`. `--task` or `BRIDGE_TASK` is
 added to `act` and to captures with `--raise`; do not also put `task_id` in the JSON. These commands
 and `controls` print the server's JSON. Only `controls` needs a window.
+
+Watching something play ([what a series is](README-Bridge.md#picture-series)):
+
+```powershell
+python api/bridge_client.py series --rect 100 200 1380 920 --seconds 5   # prints JSON with the id
+python api/bridge_client.py act --json '{"type":"click","x":300,"y":80}' # works meanwhile
+python api/bridge_client.py series-sheet <id> slash --wait               # slash.png, slash.json
+python api/bridge_client.py series-gif <id> slash --width 960            # slash.gif, at the real speed
+python api/bridge_client.py series-picture <id> 12 slash-12              # one picture, full size
+python api/bridge_client.py series-delete <id>
+```
+
+`series` returns at once. Instead of `--rect` it takes `--control <automation id>`, or `--role` with
+`--name`; `--per-second` and `--size WIDTH HEIGHT` change the defaults. `series-sheet` and
+`series-gif` fail while the series runs unless `--wait` is given, and print a `WARN:` line when it ended
+early. For a GIF that shows short effects, start the series with `--per-second 20`. The JSON file
+beside the sheet holds the time of each picture, not a mapping. A single picture does have a mapping, so
+`act --from slash-12` works. Only `series` itself needs a window.
+
+`--window`, `--title` and `--task` can stand before or behind the command.
 
 Select a window with `--window`, `BRIDGE_WINDOW`, or `--title`. An explicit `--window` wins,
 then `BRIDGE_WINDOW`, then `--title`; the server resolves the title and requires exactly one

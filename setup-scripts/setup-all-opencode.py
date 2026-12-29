@@ -1,4 +1,4 @@
-"""Install BRYES's procedures (drive-desktop, make-lesson) as OpenCode Agent Skills.
+"""Install BRYES's procedures (drive-desktop, make-lesson, test-visual-change) as OpenCode Agent Skills.
 
 OpenCode reads global skills as folders holding a ``SKILL.md`` in ``~/.config/opencode/skills/``
 (``$XDG_CONFIG_HOME/opencode/skills/`` when that is set). Each is a pointer with an absolute path,

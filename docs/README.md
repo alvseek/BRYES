@@ -11,7 +11,7 @@ the main documents; this file says where a new one belongs.
 | [`tech-debts/`](tech-debts/) | What is known-broken, planned or unproven: [backlog.md](tech-debts/backlog.md). |
 | [`interfaces/`](interfaces/) | Contracts between modules. Empty until one is written down. |
 | [`modules/`](modules/) | Per-module documentation. Empty until a module needs more than its own README. |
-| [`procedures/`](procedures/) | Step-by-step operator procedures, also served as skills. |
+| [`procedures/`](procedures/) | Step-by-step procedures: three are also served as skills, one is the screen worker's instructions. |
 | [`adr/`](adr/) | Architecture Decision Records, append-only. |
 
 [`context-index.md`](context-index.md) stays at this level as the entry point to the folders.

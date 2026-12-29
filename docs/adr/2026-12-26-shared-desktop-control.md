@@ -24,7 +24,7 @@ that state, and reserve the hands for one whole task at a time.
   refuse it. Looking works in all of them.
 - **The person's hand counts.** A click, a wheel turn or a key press takes over at once. A mouse
   movement of about 40 pixels only raises a question: any more input, or a yes, takes over; a no, or
-  one minute without an answer or more input, means it was an accident.
+  30 seconds without an answer or more input, means it was an accident (one minute until 2026-12-28).
 - **Handing back is the person's decision.** After a stop or a takeover the agent waits to be told.
 - **Interrupted work is dropped.** Whatever was pressed is released, the rest is not sent, and the
   next action is refused until a new capture was taken, because the screen may have changed.
@@ -69,8 +69,46 @@ that state, and reserve the hands for one whole task at a time.
 
 ---
 
+## Amendment 1 (2026-12-28): the talk key
+
+A user can hold a key to speak to the agent. That is a key press by hand, so every sentence would have
+paused the agent. **We decided to** name that one key in `BRYES_TALK_KEY` and not to count it **while
+another program catches it**. The listener therefore now reads which key was pressed, only to compare it
+with that one; it still keeps, logs and reports nothing about any key.
+
+- **Why only while caught:** a caught key reaches no application. One that nobody caught is a held Ctrl
+  for the application, and it would change what BRYES types, so it still takes over.
+- **How it is known:** Windows asks the newest hook first. A newer speech program ends the key there. An
+  older one answers the Bridge's hook that it caught the key.
+- **Rejected: checking the keyboard before each event sent.** It costs a check for every character and
+  can still miss a key that goes down in between.
+- **Rejected: ignoring any key that a program catches.** Keys used as shortcuts elsewhere are a hand too.
+
+---
+
+## Amendment 2 (2026-12-28): a second route for the hand
+
+In a live test the user pressed buttons in the target window, and the Bridge stayed `running`: its hooks had
+reported nothing. **We decided to** listen by two independent routes, and to act only when both are known to work.
+
+- **Raw input is the second route.** It reports the devices themselves: mouse, keyboard, touchscreen, pen and
+  touchpad. The hooks promise nothing for touch, and Microsoft recommends raw input over them. What a program sends
+  has no device there, so the Bridge's own input cannot be mistaken for a hand.
+- **The hooks stay**, because only they see and tell apart what other programs send.
+- **Before each action** both hooks are installed anew, and the raw input that waits is read. Windows removes a slow
+  hook silently, but a new one is alive, and it is asked first. That needs no test input and no pointer movement.
+- **Any doubt pauses input**, with the same question that a movement raises.
+- **Rejected: asking Windows when the last input was** (`GetLastInputInfo`). It counts the Bridge's own input too.
+- **Rejected: sending a movement of zero pixels to see whether the hook lives.** It is input, nothing documents that
+  the hook sees it, and it says nothing about touch.
+
+So a hook now also stands before the speech program's. The talk key therefore relies on the older hook's answer that
+it caught the key, in every case.
+
+---
+
 **Where it lives**: [control.py](../../api/control.py) (states and reservation),
-[input_watch.py](../../devices/input_watch.py) (listener),
+[input_watch.py](../../devices/input_watch.py) (listener), [raw_input.py](../../devices/raw_input.py) (the devices),
 [agent_alive.py](../../devices/agent_alive.py) (the agent's end),
 [controls.py](../../devices/controls.py) (reading). How to use it:
 [Bridge reference](../../api/README-Bridge.md#sharing-the-desktop) and the

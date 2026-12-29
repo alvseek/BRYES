@@ -1,7 +1,7 @@
-"""Install BRYES's procedures (/drive-desktop, /make-lesson) as Claude Code slash commands.
+"""Install BRYES's procedures as Claude Code slash commands.
 
-Writes ``~/.claude/commands/drive-desktop.md`` and ``make-lesson.md``, each a pointer with an
-absolute path, so it works from any project while the procedure stays one canonical file.
+Writes ``drive-desktop.md``, ``make-lesson.md`` and ``test-visual-change.md`` in
+``~/.claude/commands``, each a pointer with an absolute path, so it works from any project while the procedure stays one canonical file.
 
 Cross-platform: run directly, or via ``setup-all-claude-code.bat`` on Windows.
 

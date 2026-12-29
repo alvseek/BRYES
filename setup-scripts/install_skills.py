@@ -1,7 +1,7 @@
-"""Shared installer: BRYES's two agent procedures as global Claude Code commands or OpenCode skills.
+"""Shared installer: BRYES's agent procedures as global Claude Code commands or OpenCode skills.
 
-BRYES carries two procedures other agents need from OTHER projects (the Unreal agent in LSGI is
-the reason this exists): ``/drive-desktop`` and ``/make-lesson``. Their one canonical text lives in
+BRYES carries procedures that agents need from OTHER projects: ``/drive-desktop``, ``/make-lesson``
+and ``/test-visual-change``. Their one canonical text lives in
 ``docs/procedures/*.md``; ``.opencode/skills/*/SKILL.md`` is a pointer that reads it by relative
 path, so it works inside this clone and nowhere else.
 
@@ -30,6 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PROCEDURES = {
     "drive-desktop": "drive-the-desktop.md",
     "make-lesson": "make-a-lesson.md",
+    "test-visual-change": "test-visual-change.md",
 }
 
 _DESCRIPTION = re.compile(r"(?m)^description:\s*(.+?)\s*$")
@@ -100,7 +101,7 @@ def install(
     manifest_name: str,
     root: Path | str = ROOT,
 ) -> tuple[list[str], int]:
-    """Install both procedures into ``target_dir``.
+    """Install every procedure into ``target_dir``.
 
     ``kind`` is ``"command"`` (flat ``<name>.md``) or ``"skill"`` (``<name>/SKILL.md``).
     Returns ``(installed_names, removed_count)``.
@@ -156,7 +157,7 @@ def run(platform: str, target_dir: Path, kind: str, manifest_name: str) -> int:
     for name in installed:
         print(f"  {name}")
     if kind == "command":
-        print("\nType /drive-desktop or /make-lesson in Claude Code.")
+        print(f"\nType {' or '.join(f'/{name}' for name in installed)} in Claude Code.")
     else:
         print("\nSkills are model-invoked: ask for the procedure in your own words.")
     print("No re-run is needed after editing docs/procedures/: the installed file points at it.")

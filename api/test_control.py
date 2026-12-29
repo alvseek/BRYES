@@ -84,7 +84,7 @@ def test_every_event_in_every_state():
     print("PASS: every event leads to the right state from every state")
 
 
-def test_the_quiet_minute():
+def test_the_quiet_time():
     control, clock = make(CHECKING)
     clock.seconds = QUIET_SECONDS - 0.001
     assert state_of(control) == CHECKING
@@ -92,32 +92,32 @@ def test_the_quiet_minute():
     assert state_of(control) == RUNNING
     refusal(LookNeeded, control.admit)
 
-    # The first caller after the minute may be any of them, not only a reader of the state.
+    # The first caller after the quiet time may be any of them, not only a reader of the state.
     control, clock = make(CHECKING)
     clock.seconds = QUIET_SECONDS
     refusal(LookNeeded, control.admit)
     control, clock = make(CHECKING)
     clock.seconds = QUIET_SECONDS
     control.hand_moved()
-    assert state_of(control) == CHECKING, "a movement after the minute is a new question"
+    assert state_of(control) == CHECKING, "a movement after the quiet time is a new question"
     clock.seconds += QUIET_SECONDS - 1
-    assert state_of(control) == CHECKING, "and it gets a whole minute of its own"
+    assert state_of(control) == CHECKING, "and it gets the whole quiet time of its own"
 
     for state in (USER, STOPPED):
         control, clock = make(state)
         clock.seconds = QUIET_SECONDS * 1000
         assert state_of(control) == state, f"{state} must not end by itself"
-    print("PASS: one quiet minute ends a check, and nothing else ends by itself")
+    print("PASS: enough quiet seconds end a check, and nothing else ends by itself")
 
 
-def test_input_during_the_minute():
+def test_input_during_the_quiet_time():
     for event in ("hand_moved", "hand_pressed", "takeover"):
         control, clock = make(CHECKING)
-        clock.seconds = 30
+        clock.seconds = QUIET_SECONDS / 2
         getattr(control, event)()
         clock.seconds = QUIET_SECONDS * 10
         assert state_of(control) == USER, event
-    print("PASS: input during the minute gives Alvi control, and the minute no longer counts")
+    print("PASS: input during the quiet time gives Alvi control, and that time no longer counts")
 
 
 def test_refusals_while_paused():
@@ -125,7 +125,7 @@ def test_refusals_while_paused():
         control, _ = make(state)
         refused = refusal(Paused, control.admit)
         assert refused.reason == state, refused.reason
-        expected = "2026-01-01T00:01:00+00:00" if state == CHECKING else None
+        expected = "2026-01-01T00:00:30+00:00" if state == CHECKING else None
         assert refused.quiet_until == expected, refused.quiet_until
         assert control.snapshot().get("quiet_until") == expected
     print("PASS: every paused state refuses input, with its reason")
@@ -209,7 +209,7 @@ class FakeWatch:
 
     def __init__(self, on_press, on_move, on_lost):
         self.press, self.move, self.lost = on_press, on_move, on_lost
-        self.on, self.error, self.alive = False, None, True
+        self.on, self.error, self.alive, self.listening = False, None, True, True
 
     def start(self):
         if self.error:
@@ -224,6 +224,15 @@ class FakeWatch:
 
     def check_own(self):
         if not self.alive:
+            self.lost()
+            if self.error:
+                raise self.error
+
+
+    def check_listening(self):
+        if not self.on:
+            raise RuntimeError("the input listener is not running")
+        if not self.listening:
             self.lost()
             if self.error:
                 raise self.error
@@ -343,6 +352,28 @@ def test_a_lost_listener():
     hands.watch.error, hands.watch.on = None, False
     assert hands.tick() and hands.watch.on
     print("PASS: a lost listener pauses input, and no input is sent without one")
+
+
+def test_nothing_is_sent_blind():
+    hands, _ = shared()
+    with hands.acting() as signal:
+        hands.confirm_listening()
+        assert not signal.is_set()
+        hands.watch.listening = False
+        hands.confirm_listening()
+        assert signal.is_set() and signal.reason == CHECKING
+
+    for spoil in (lambda watch: setattr(watch, "error", RuntimeError("refused by Windows")),
+                  lambda watch: watch.stop()):
+        hands, _ = shared()
+        with patch.object(control_module.log, "exception") as logged, hands.acting() as signal:
+            hands.watch.listening = False
+            spoil(hands.watch)
+            hands.confirm_listening()
+            assert signal.is_set() and signal.reason == CHECKING, "asked once, not taken for a hand"
+            assert logged.called
+            hands.watch.error = None
+    print("PASS: when a hand might not be noticed, input is paused before anything is sent")
 
 
 if __name__ == "__main__":

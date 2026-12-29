@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Sample skill</title>
+<style>
+  body { margin: 0; background: #14161c; }
+  canvas { display: block; width: 960px; height: 540px; }
+</style>
+<canvas id="view" width="960" height="540" aria-label="Sample skill"></canvas>
+<script>
+"use strict";
+const view = document.getElementById("view"), ctx = view.getContext("2d");
+const W = view.width, H = view.height, GROUND = 430;
+
+const hero = { x: 330, power: 140, armour: 10 };
+const target = { x: 560, armour: 20 };
+
+// The skill's moments, in milliseconds after its start.
+const SWING = 400, HIT = 600, FLASH_END = 750, NUMBER_END = 1400, END = 1600;
+
+const part = (t, from, to) => Math.min(1, Math.max(0, (t - from) / (to - from)));
+
+function damageOfHit() {
+  return hero.power - target.armour;
+}
+
+function limb(x1, y1, x2, y2, colour, width) {
+  ctx.strokeStyle = colour; ctx.lineWidth = width; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+}
+
+function figure(x, lean, colour) {
+  limb(x - 22, GROUND, x, GROUND - 80, colour, 14);
+  limb(x + 22, GROUND, x, GROUND - 80, colour, 14);
+  limb(x, GROUND - 80, x + lean, GROUND - 170, colour, 18);
+  ctx.fillStyle = colour;
+  ctx.beginPath(); ctx.arc(x + lean * 1.2, GROUND - 200, 24, 0, 7); ctx.fill();
+}
+
+function drawHero(t) {
+  const poseTime = t;
+  const raise = part(poseTime, 0, SWING), swing = part(poseTime, SWING, HIT);
+  const back = part(poseTime, 900, NUMBER_END);
+  const angle = -0.6 - 1.4 * raise * (1 - back) + 2.3 * swing * (1 - back);
+  const lean = (30 * swing - 14 * raise * (1 - swing)) * (1 - back);
+  figure(hero.x, lean, "#5aa9e6");
+  const handX = hero.x + lean + 34, handY = GROUND - 140;
+  limb(hero.x + lean, GROUND - 160, handX, handY, "#5aa9e6", 12);
+  limb(handX, handY, handX + 130 * Math.cos(angle), handY + 130 * Math.sin(angle), "#dfe6ee", 9);
+}
+
+function drawTarget(t) {
+  const push = 46 * part(t, HIT, HIT + 120) * (1 - part(t, 1000, NUMBER_END));
+  figure(target.x + push, push / 3, "#c8553d");
+}
+
+function drawFlash(t) {
+  if (t < HIT || t >= FLASH_END) return;
+  const flashX = target.x;
+  ctx.fillStyle = "#fff3b0";
+  ctx.beginPath();
+  for (let i = 0; i < 16; i++) {
+    const r = i % 2 ? 40 : 95, a = i * Math.PI / 8;
+    ctx.lineTo(flashX + r * Math.cos(a), GROUND - 130 + r * Math.sin(a));
+  }
+  ctx.fill();
+}
+
+function drawNumber(t) {
+  if (t < HIT + 100 || t >= NUMBER_END) return;
+  ctx.fillStyle = "#ffd166"; ctx.font = "bold 44px sans-serif"; ctx.textAlign = "center";
+  ctx.fillText(damageOfHit(), target.x + 40, GROUND - 240 - 50 * part(t, HIT + 100, NUMBER_END));
+}
+
+function draw(t) {
+  ctx.fillStyle = "#14161c"; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#2a2f3a"; ctx.fillRect(0, GROUND, W, H - GROUND);
+  drawTarget(t); drawHero(t); drawFlash(t); drawNumber(t);
+}
+
+const log = text => fetch("/log", { method: "POST", body: text });
+
+function play(run) {
+  const moments = [
+    [0, `run ${run}: skill started`],
+    [HIT, `run ${run}: hit target, damage=${damageOfHit()}`],
+    [HIT, `run ${run}: effect impact_flash started`],
+    [FLASH_END, `run ${run}: effect impact_flash ended`],
+    [END, `run ${run}: skill ended`]];
+  const begun = performance.now();
+  requestAnimationFrame(function step() {
+    const t = performance.now() - begun;
+    while (moments.length && t >= moments[0][0]) log(moments.shift()[1]);
+    draw(Math.min(t, END));
+    if (t < END) requestAnimationFrame(step);
+  });
+}
+
+const still = new URLSearchParams(location.search).get("at");
+draw(Number(still) || 0);
+if (still === null) {
+  let known = null;
+  setInterval(async () => {
+    const now = await (await fetch("/state")).json();
+    if (known && now.version !== known.version) location.reload();
+    else if (known && now.run !== known.run) play(now.run);
+    known = now;
+  }, 100);
+}
+</script>
+</html>

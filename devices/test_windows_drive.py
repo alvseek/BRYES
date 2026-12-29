@@ -67,6 +67,49 @@ def set_flags(host=False, shell=False):
             os.environ.pop(name, None)
 
 
+def suggestion_checks():
+    """Text for one field ended in the one before, because Chrome's list took the click."""
+    from unittest.mock import patch
+
+    from devices import windows
+
+    def press(closes_after, seen=(), actions=None, escape_closes=True):
+        """What was sent, with a list over the point that is gone after so many looks."""
+        inp, left = FakeInput(), [closes_after]
+
+        def popup_at(x, y, hwnd):
+            assert (x, y, hwnd) == (30, 40, 5)
+            if escape_closes and ("press", "escape") in inp.calls:
+                return None
+            left[0] -= 1
+            return 77 if left[0] >= 0 else None
+
+        device = WindowsDevice(hwnd=5, input=inp)
+        device.seen_popups = frozenset(seen)
+        with patch.object(windows, "popup_at", popup_at), patch.object(windows.time, "sleep"), \
+                patch.object(WindowsDevice, "_ensure_foreground"), \
+                patch.object(WindowsDevice, "_ensure_pointer_in_frame"), \
+                patch.object(WindowsDevice, "_require_inside_target"), \
+                patch.object(WindowsDevice, "screen_xy", lambda _self, x, y: (x, y)):
+            for action in actions or [{"type": "type", "text": "a"}, {"type": "click", "x": 30, "y": 40}]:
+                device.act(action)
+        return [call[0] if call[0] != "press" else call[1] for call in inp.calls]
+
+    click, menu = {"type": "click", "x": 30, "y": 40}, {"type": "right_click", "x": 30, "y": 40}
+    assert press(0) == ["type_text", "click"]
+    assert press(5) == ["type_text", "click"], "it closed by itself"
+    assert press(10**6) == ["type_text", "escape", "click"], "it was closed"
+    assert press(10**6, seen=[77]) == ["type_text", "click"], "the caller saw it and means it"
+    assert press(10**6, actions=[menu, click]) == ["right_click", "click"], "a menu that a click opened"
+    try:
+        press(10**6, escape_closes=False)
+    except RuntimeError as exc:
+        assert "look again" in str(exc), exc
+    else:
+        raise AssertionError("a click went to a list that would not close")
+    print("PASS: a list that typing opened never takes a click meant for what it covers")
+
+
 def expect_raise(fn, name):
     try:
         fn()
@@ -181,6 +224,8 @@ def main():
         assert not foreground_is_target(0, 5, owners.get)
         print("PASS: a window the target owns counts as the target, another app's does not")
 
+        set_flags(host=True)
+        suggestion_checks()
         print("\nPASS: all WindowsDevice driving checks green")
     finally:
         for name, value in saved.items():

@@ -19,7 +19,7 @@ class Node:
 
     def __init__(self, role, name="", rect=(10, 20, 30, 40), children=(), **more):
         self.values = {"ControlTypeName": role + "Control", "Name": name, "AutomationId": "",
-                       "IsOffscreen": False, "IsPassword": False, "value": None,
+                       "IsOffscreen": False, "IsPassword": False, "value": None, "on": None,
                        "BoundingRectangle": SimpleNamespace(
                            left=rect[0], top=rect[1], right=rect[2], bottom=rect[3]), **more}
         self.children, self.next, self.asked = list(children), None, []
@@ -105,6 +105,41 @@ def test_limits():
     print("PASS: both limits stop the reading and are named in the answer")
 
 
+def test_what_cannot_be_clicked():
+    """The practice form of the first live test: Notes ran below the page, Submit was scrolled away."""
+    page = Node("Document", "Form", (0, 100, 1000, 900), value="https://example.test/", children=[
+        Node("Edit", "Name", (10, 120, 200, 150), value="Sam"),
+        Node("Edit", "Notes", (10, 880, 200, 960)),
+        Node("Text", "Edge", (10, 898, 200, 960)),
+        Node("Group", "rest", (10, 970, 900, 1400), IsOffscreen=True, children=[
+            Node("Text", "words", IsOffscreen=True),
+            Node("CheckBox", "Agree", IsOffscreen=True, on=True),
+            Node("Edit", "Code", IsOffscreen=True, IsPassword=True, value="hunter2"),
+            Node("Button", "Submit", (10, 1000, 200, 1040), IsOffscreen=True)]),
+        Node("CheckBox", "Lunch", (10, 200, 30, 220), on=False)])
+
+    def look(**more):
+        return collect(page, lambda n: n.value, (0, 50), 100, 5, lambda: 0.0,
+                       bounds=(0, 100, 1000, 900), checked=lambda n: n.on, **more)
+
+    result = look(page=True)
+    assert names(result) == ["Form", "Name", "Notes", "Edge", "Lunch", "Agree", "Code", "Submit"]
+    by_name = {entry["name"]: entry for entry in result["controls"]}
+    assert by_name["Notes"]["rect"] == [10, 830, 200, 910]
+    assert by_name["Notes"]["visible"] == [10, 830, 200, 850], "the part one can click"
+    assert by_name["Edge"]["out_of_view"] is True and "visible" not in by_name["Name"]
+    assert by_name["Submit"]["out_of_view"] is True and "visible" not in by_name["Submit"]
+    assert (by_name["Agree"]["checked"], by_name["Lunch"]["checked"]) == (True, False)
+    assert "hunter2" not in json.dumps(result), "a password is never read, in view or not"
+    assert names(look()) == ["Name", "Notes", "Edge", "Lunch"], "a whole window lists what is in view"
+
+    many = Node("Document", "Long", value="x", children=[Node("List", "all", IsOffscreen=True, children=[
+        Node("Button", str(n), IsOffscreen=True) for n in range(100)])])
+    result = collect(many, lambda n: n.value, (0, 0), 500, 5, lambda: 0.0, page=True)
+    assert len(result["controls"]) == 1 + controls.MAX_AWAY and result["limit_reached"] == "count"
+    print("PASS: a cut-off control gives the part one can click, and scrolled-away fields say so")
+
+
 def test_an_app_that_publishes_nothing():
     title_bar = [Node("TitleBar", "My game", children=[Node("Button", "Close")])]
     for children in ([], title_bar, title_bar + [Node("Pane"), Node("Pane")]):
@@ -133,6 +168,41 @@ def test_the_separate_process():
         command, options = calls[0]
         assert command[0] == sys.executable and command[3:] == ["26", "-1920", "0", "500", "5.0"]
         assert options["timeout"] > 5
+        read_controls(0x1A, (0, 0), True, run=run)
+        assert calls[1][0][-1] == "--page"
+        answers = [b'{"supported": true, "controls": [], "page_missing": true}'] * 2 + [
+            b'{"supported": true, "controls": [], "part": "page"}']
+        with patch.object(controls.time, "sleep"):
+            assert read_controls(1, (0, 0), True, run=lambda *_a, **_k: SimpleNamespace(
+                returncode=0, stdout=answers.pop(0))) == {
+                    "supported": True, "controls": [], "part": "page"}, "asked again by a new process"
+            clock = iter((0, 99))
+            with patch.object(controls.time, "monotonic", lambda: next(clock)):
+                assert read_controls(1, (0, 0), run=lambda *_a, **_k: SimpleNamespace(
+                    returncode=0, stdout=b'{"supported": true, "controls": [], "page_missing": true}')
+                    ) == {"supported": True, "controls": []}, "and not for ever"
+        def never(window):
+            calls = []
+
+            def run(command, **_options):
+                calls.append(command[-1] == "--page")
+                return SimpleNamespace(returncode=0, stdout=json.dumps(
+                    {"supported": True, "controls": [], "page_missing": True, "page_window": window}
+                    if calls[-1] else {"supported": True, "controls": ["all"]}).encode())
+            clock = iter((0, 1.5, 99, 200, 299) if window == "hidden" else (0, 99, 200, 299))
+            with patch.object(controls.time, "sleep"), \
+                    patch.object(controls.time, "monotonic", lambda: next(clock)):
+                return read_controls(1, (0, 0), True, run=run), calls
+
+        assert never(None) == ({"supported": True, "controls": ["all"]}, [True, False]), \
+            "a dialog of the browser has no page and is read whole"
+        for window, words in (("shown", "not published"), ("hidden", "Bring it forward")):
+            try:
+                never(window)
+            except ControlsUnavailable as exc:
+                assert words in str(exc), "the user's tabs are no answer to a question about a page"
+            else:
+                raise AssertionError("a page that never came was not reported")
         for broken, words in ((fails(subprocess.TimeoutExpired("x", 1)), "did not answer"),
                               (fails(), "COMError: gone"), (fails(stderr=b""), "could not")):
             try:
@@ -167,7 +237,8 @@ def test_the_command_line():
             "           IsPassword=False, GetPattern=lambda _id: S(Value='on'),\n"
             "           GetFirstChildControl=lambda: None, GetNextSiblingControl=lambda: None)\n"
             "def ControlFromHandle(hwnd):\n"
-            "    return S(GetFirstChildControl=lambda: button) if hwnd == 26 else None\n",
+            "    return S(GetFirstChildControl=lambda: button,\n"
+            "             BoundingRectangle=S(left=-9, top=0, right=99, bottom=99)) if hwnd == 26 else None\n",
             encoding="utf-8")
         with patch.dict(os.environ, {"PYTHONPATH": folder}), \
                 patch.object(controls.importlib.util, "find_spec", lambda name: name):

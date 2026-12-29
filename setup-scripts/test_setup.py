@@ -7,11 +7,13 @@ pile up files, a dropped entry must be cleaned, and the .bat wrappers must be CR
 Run:  python setup-scripts/test_setup.py
 """
 
+import io
 import re
 import shutil
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -47,7 +49,9 @@ with tempfile.TemporaryDirectory() as tmp:
     # --- command form (Claude Code) ---
     cmds = tmp_path / "commands"
     names, removed = inst.install(cmds, "command", ".bryes-manifest")
-    check(set(names) == set(inst.PROCEDURES), "both procedures reported installed")
+    check(set(names) == set(inst.PROCEDURES), "every procedure reported installed")
+    check(set(inst.PROCEDURES) == {"drive-desktop", "make-lesson", "test-visual-change"},
+          "the three served procedures are the expected ones")
     check(removed == 0, "first install removes nothing")
     for name, source_name in inst.PROCEDURES.items():
         installed = read(cmds / f"{name}.md")
@@ -63,13 +67,14 @@ with tempfile.TemporaryDirectory() as tmp:
         check(source_path.is_file(), f"{name}: the pointed-to procedure exists")
         check(source.splitlines()[0] not in installed and source.splitlines()[-1] not in installed,
               f"{name}: carries no procedure text of its own")
-    check(read(cmds / ".bryes-manifest").split() == ["drive-desktop.md", "make-lesson.md"],
+    check(read(cmds / ".bryes-manifest").split() ==
+          ["drive-desktop.md", "make-lesson.md", "test-visual-change.md"],
           "manifest lists exactly the installed commands")
 
     # no copy of the procedure is generated, so nothing in transit can drift
-    drive = read(cmds / "drive-desktop.md")
-    check(not re.search(r"\]\((?!https?://|#|/|[A-Za-z]:)", drive),
-          "drive-desktop: no relative markdown link left")
+    for name in inst.PROCEDURES:
+        check(not re.search(r"\]\((?!https?://|#|/|[A-Za-z]:)", read(cmds / f"{name}.md")),
+              f"{name}: no relative markdown link left")
     check("](../adr/2026-07-15-effector-hierarchy.md)" in
           read(ROOT / "docs" / "procedures" / "drive-the-desktop.md"),
           "drive-the-desktop: the canonical procedure keeps the ADR link")
@@ -80,9 +85,9 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # --- idempotence and cleanup ---
     again, removed = inst.install(cmds, "command", ".bryes-manifest")
-    check(removed == 2, "re-run replaces the two previous entries, no more")
+    check(removed == 3, "re-run replaces the three previous entries, no more")
     check(sorted(p.name for p in cmds.iterdir()) ==
-          [".bryes-manifest", "drive-desktop.md", "make-lesson.md"],
+          [".bryes-manifest", "drive-desktop.md", "make-lesson.md", "test-visual-change.md"],
           "re-run leaves exactly the same files (no .tmp, no duplicates)")
     (cmds / ".bryes-manifest").write_text("gone.md\n../escape.md\n", encoding="utf-8")
     (cmds / "gone.md").write_text("stale", encoding="utf-8")
@@ -99,7 +104,8 @@ with tempfile.TemporaryDirectory() as tmp:
         check(fm.get("name") == name == (skills / name).name,
               f"{name}: skill name equals its folder name")
         check("description" in fm, f"{name}: skill has a description")
-    check(read(skills / ".bryes-opencode-manifest").split() == ["drive-desktop", "make-lesson"],
+    check(read(skills / ".bryes-opencode-manifest").split() ==
+          ["drive-desktop", "make-lesson", "test-visual-change"],
           "skill manifest lists the folders")
 
     # --- a missing source must fail before the previous install is touched ---
@@ -119,6 +125,23 @@ with tempfile.TemporaryDirectory() as tmp:
     except OSError:
         check(read(cmds / "make-lesson.md") == before,
               "a root with no procedures leaves the install intact")
+
+    # --- what the person who installs is told ---
+    with patch("sys.stdout", new_callable=io.StringIO) as out:
+        inst.run("Claude Code", tmp_path / "told", "command", ".bryes-manifest")
+    check(all(f"/{name}" in out.getvalue() for name in inst.PROCEDURES),
+          "the installer names every command it installed")
+
+# --- the procedures themselves: links and the commands they name ---
+for source_name in inst.PROCEDURES.values():
+    source_path = ROOT / "docs" / "procedures" / source_name
+    text = read(source_path)
+    links = [link for link in re.findall(r"\]\(([^)#\s]+)", text) if "://" not in link]
+    dead = [link for link in links if not (source_path.parent / link).exists()]
+    check(not dead, f"{source_name}: every relative link resolves {dead}")
+    scripts = set(re.findall(r"python ((?:api|samples|workers)/[\w./-]+\.py)", text))
+    check(all((ROOT / script).is_file() for script in scripts),
+          f"{source_name}: every script it runs exists ({len(scripts)} checked)")
 
 # --- the .bat wrappers ---
 for bat in sorted(HERE.glob("*.bat")):

@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -28,6 +29,7 @@ _spec.loader.exec_module(_bridge)
 
 from api.control import Control, Interrupt, SharedHands  # noqa: E402
 from devices.host_input import HostInput  # noqa: E402
+from devices.series import SeriesStore  # noqa: E402
 from devices.test_host_input import Desk  # noqa: E402
 
 
@@ -37,6 +39,7 @@ class FakeWatch:
     def __init__(self, on_press, on_move, on_lost):
         self.press, self.move, self.lost = on_press, on_move, on_lost
         self.on, self.sent, self.error, self.after_action = False, 0, None, None
+        self.before_action = None
 
     def start(self):
         if self.error:
@@ -52,6 +55,10 @@ class FakeWatch:
     def check_own(self):
         if self.after_action:
             self.after_action()
+
+    def check_listening(self):
+        if self.before_action:
+            self.before_action()
 
 
 def fake_agent(pid, _session):
@@ -92,6 +99,9 @@ class FakeDevice:
 
     def screenshot(self):
         return self.png
+
+    def grab_area(self, rect):
+        return Image.new("RGB", (rect[2] - rect[0], rect[3] - rect[1]), (rect[0], rect[1], 200))
 
     def act(self, action):
         if action.get("x") == -1:
@@ -842,6 +852,27 @@ def test_a_lost_listener_stops_the_batch():
     print("PASS: a listener that missed our own input pauses the rest of the batch")
 
 
+def test_nothing_is_sent_when_no_hand_would_be_noticed():
+    c, device, hands = shared()
+    hands.watch.before_action = hands.watch.lost
+    r = c.post("/act", json=KEY)
+    assert r.status_code == 423 and r.get_json()["reason"] == "checking_with_user"
+    assert device.actions == [], "not even the first action"
+
+    c, device, hands = shared()
+    checks = iter((lambda: None, lambda: None, hands.watch.lost))
+    hands.watch.before_action = lambda: next(checks)()
+    r = c.post("/act", json={"window": "0x1a", "actions": [KEY_ONLY] * 4})
+    assert r.status_code == 423 and r.get_json()["failed_index"] == 2
+    assert device.actions == [KEY_ONLY] * 2, "asked before each action of a batch"
+
+    c, device, hands = shared()
+    hands.watch.before_action = hands.watch.lost
+    r = c.post("/screenshot", json={"window": "0x1a", "raise": True})
+    assert r.status_code == 423 and device.actions == [], "bringing a window forward is input too"
+    print("PASS: before every action the listener must answer, or nothing is sent")
+
+
 def test_a_stop_ends_whatever_is_running():
     """The real body and input layer on a fake desk, stopped over HTTP in the middle."""
     long_text = "a" * 100_000
@@ -911,17 +942,20 @@ def test_a_stop_ends_whatever_is_running():
 
 
 def test_controls_route():
-    asked = []
+    asked, pages = [], []
 
-    def reader(hwnd, origin):
+    def reader(hwnd, origin, page=False):
         asked.append((hwnd, origin))
+        pages.append(page)
         return {"supported": True, "controls": [], "limit_reached": "time"}
 
     c, _, _ = shared(controls_reader=reader)
     r = c.get("/controls?window=0x1a")
     assert r.status_code == 200 and r.get_json()["limit_reached"] == "time"
     assert c.get("/controls?title=party").status_code == 200
-    assert asked == [(0x1A, (0, 0))] * 2
+    assert asked == [(0x1A, (0, 0))] * 2 and pages == [False, False]
+    assert c.get("/controls?window=0x1a&part=page").status_code == 200 and pages[2:] == [True]
+    assert c.get("/controls?window=0x1a&part=tabs").status_code == 400
     assert c.get("/controls").status_code == 400
     assert c.get("/controls?window=0xff").status_code == 404
 
@@ -931,6 +965,189 @@ def test_controls_route():
     r = shared(controls_reader=missing)[0].get("/controls?window=0x1a")
     assert r.status_code == 503 and "uiautomation" in r.get_json()["description"]
     print("PASS: /controls reads the selected window in frame pixels, and says when it cannot")
+
+
+def test_what_a_caller_has_seen():
+    """The body is told which popups were there at the last look, and whether something was typed since."""
+    told, popups = [], [frozenset({7})]
+
+    class Typist(FakeDevice):
+        def act(self, action):
+            told.append((self.seen_popups, self.typed))
+            self.typed = action["type"] == "type"
+
+    with patch.object(_bridge, "owned_popups", lambda _: popups[0]):
+        app = make_app(device_factory=lambda _: Typist(None), window_lister=lambda: WINDOWS,
+                       frame_provider=lambda _: (0, 0, 100, 100),
+                       controls_reader=lambda *_: {"supported": False, "controls": []})
+        c = app.test_client()
+        text, click = {"type": "type", "text": "a"}, {"type": "click", "x": 1, "y": 1}
+        c.post("/act", json={"window": "0x1a", "actions": [text]})
+        c.post("/act", json={"window": "0x1a", "actions": [click]})
+        for look in ("screenshot", "controls"):
+            c.post("/act", json={"window": "0x1a", "actions": [text]})
+            popups[0] = frozenset({"not looked at"})
+            assert c.get("/controls?window=0x1a&quiet=1").status_code == 200
+            popups[0] = frozenset({look})
+            assert c.get(f"/{look}?window=0x1a").status_code == 200
+            c.post("/act", json={"window": "0x1a", "actions": [click]})
+        c.post("/act", json={"window": "0x2b", "actions": [click]})
+    nothing = frozenset()
+    assert told[:2] == [(nothing, False), (nothing, True)], told
+    assert told[3] == (frozenset({"screenshot"}), False), told
+    assert told[5] == (frozenset({"controls"}), False), told
+    assert told[6] == (nothing, False), "another window has its own"
+    print("PASS: what was seen and typed is remembered per window, from one request to the next")
+
+
+def finished(client, series_id):
+    """The picture list once the series is done."""
+    end = time.monotonic() + 10
+    while (info := client.get(f"/series/{series_id}/pictures").get_json())["state"] == "running":
+        assert time.monotonic() < end, info
+        time.sleep(0.01)
+    return info
+
+
+def test_series_routes():
+    with tempfile.TemporaryDirectory() as folder:
+        store = SeriesStore(folder)
+        c, _, _ = shared(series_store=store)
+        try:
+            asked = {"window": "0x1a", "rect": [10, 20, 90, 65], "seconds": 0.2, "per_second": 20,
+                     "size": [40, 40]}
+            r = c.post("/series", json=asked)
+            info = r.get_json()
+            assert r.status_code == 200 and info["size"] == [40, 22] and info["columns"] == 2, info
+            done = finished(c, info["id"])
+            assert done["state"] == "done" and done["rect"] == asked["rect"]
+            assert [p["number"] for p in done["pictures"]] == [1, 2, 3, 4][:len(done["pictures"])]
+            r = c.get(f"/series/{info['id']}")
+            assert r.status_code == 200 and r.mimetype == "image/png"
+            r = c.get(f"/series/{info['id']}/pictures/1")
+            full = Image.open(io.BytesIO(r.data))
+            assert full.size == (80, 45) and full.getpixel((0, 0)) == (10, 20, 200)
+            assert (r.headers["X-Bryes-Scale"], r.headers["X-Bryes-Origin"],
+                    r.headers["X-Bryes-Frame"]) == ("1", "10,20", "100,100")
+            assert c.get(f"/series/{info['id']}/pictures/9").status_code == 404
+            r = c.get(f"/series/{info['id']}/gif")
+            assert r.status_code == 200 and r.mimetype == "image/gif"
+            assert r.data[:3] == b"GIF" and "X-Bryes-Ended-Early" not in r.headers
+            assert Image.open(io.BytesIO(r.data)).size == (80, 45)
+            r = c.get(f"/series/{info['id']}/gif?width=64")
+            assert Image.open(io.BytesIO(r.data)).size == (64, 36)
+            for width in ("", "wide", "-80", "80.5", "63", "1921", "9" * 30):
+                r = c.get(f"/series/{info['id']}/gif?width={width}")
+                assert r.status_code == 400 and "width" in r.get_json()["description"], width
+            assert c.delete(f"/series/{info['id']}").get_json() == {"deleted": True}
+            for call in (c.get, c.delete):
+                assert call(f"/series/{info['id']}").status_code == 404
+            for route in ("pictures", "gif"):
+                assert c.get(f"/series/{info['id']}/{route}").status_code == 404
+
+            for change in ({"rect": None}, {"rect": [0, 0, 101, 10]}, {"rect": [0, 0, 1.5, 10]},
+                           {"rect": [0, 0, 10]}, {"control": {"automation_id": "x"}},
+                           {"seconds": None}, {"seconds": "5"}, {"seconds": 0}, {"seconds": 61},
+                           {"per_second": True}, {"per_second": 0}, {"size": [40]},
+                           {"size": [40, 0]}, {"window": "nope"}):
+                r = c.post("/series", json={**asked, **change})
+                assert r.status_code == 400 and r.is_json, (change, r.get_data(as_text=True))
+            assert c.post("/series", json={"window": "0x1a", "seconds": 1}).status_code == 400
+            assert c.post("/series", data="x").status_code == 415
+            assert c.post("/series", json={**asked, "window": "0xff"}).status_code == 404
+        finally:
+            store.close()
+    print("PASS: /series gives a sheet, the times and full-size pictures, and checks its limits")
+
+
+def test_series_of_a_control():
+    controls = [{"role": "Pane", "name": "View", "automation_id": "view", "rect": [-5, 10, 60, 130]},
+                {"role": "Button", "name": "Play", "rect": [0, 0, 20, 20]},
+                {"role": "Button", "name": "Play", "rect": [30, 0, 50, 20]},
+                {"role": "Text", "name": "Away", "rect": [200, 0, 250, 20]}]
+    with tempfile.TemporaryDirectory() as folder:
+        store = SeriesStore(folder)
+        c, _, _ = shared(series_store=store, controls_reader=lambda *_: {
+            "supported": True, "controls": controls, "limit_reached": "count"})
+
+        def start(control):
+            return c.post("/series", json={"window": "0x1a", "control": control, "seconds": 0.1})
+
+        try:
+            for control in ({"automation_id": "view"}, {"role": "Pane", "name": "View"}):
+                info = start(control).get_json()
+                assert info["rect"] == [0, 10, 60, 100], info       # cut to the frame
+                finished(c, info["id"])
+            r = start({"role": "Button", "name": "Play"})
+            assert r.status_code == 409 and len(r.get_json()["matches"]) == 2
+            r = start({"automation_id": "none"})
+            assert r.status_code == 404 and "may be more" in r.get_json()["description"]
+            assert start({"role": "Text", "name": "Away"}).status_code == 409
+            for bad in ("view", {}, {"role": "Pane"}, {"automation_id": 1},
+                        {"automation_id": "view", "role": "Pane"}):
+                assert start(bad).status_code == 400, bad
+        finally:
+            store.close()
+    print("PASS: a series can name its area by a control, which must be exactly one")
+
+
+def test_series_and_input_do_not_wait_for_each_other():
+    with tempfile.TemporaryDirectory() as folder:
+        store = SeriesStore(folder)
+        c, device, hands = shared(series_store=store)
+        asked = {"window": "0x1a", "rect": [0, 0, 50, 50], "seconds": 30}
+        try:
+            series_id = c.post("/series", json=asked).get_json()["id"]
+            assert c.post("/act", json=KEY).status_code == 200 and device.actions == [KEY_ONLY]
+            r = c.get(f"/series/{series_id}")
+            assert r.status_code == 202 and r.get_json()["state"] == "running"
+            r = c.get(f"/series/{series_id}/gif")
+            assert r.status_code == 202 and r.get_json()["state"] == "running"
+            assert c.post("/series", json=asked).status_code == 409
+            assert c.delete(f"/series/{series_id}").status_code == 200
+            # It needs no hands: neither the action lock, nor a running state, nor the reservation.
+            hands.reserve("other", None, None)
+            c.post("/stop")
+            with _bridge._LOCK:
+                series_id = c.post("/series", json={**asked, "seconds": 0.1}).get_json()["id"]
+                finished(c, series_id)
+            assert c.get("/control").get_json()["look_needed"] is True
+            assert device.actions == [KEY_ONLY]
+        finally:
+            store.close()
+    print("PASS: input works during a series, and a series works while input is held or stopped")
+
+
+def test_series_follows_its_window():
+    windows = [dict(WINDOWS[0])]
+    device = FakeDevice(None)
+    with tempfile.TemporaryDirectory() as folder:
+        store = SeriesStore(folder)
+        app = make_app(device_factory=lambda _: device, window_lister=lambda: list(windows),
+                       frame_provider=lambda _: (0, 0, 100, 100), series_store=store)
+        c = app.test_client()
+        try:
+            series_id = c.post("/series", json={"window": "0x1a", "rect": [0, 0, 50, 50],
+                                                "seconds": 30}).get_json()["id"]
+            end = time.monotonic() + 10
+            while not store.get(series_id).times:
+                assert time.monotonic() < end
+                time.sleep(0.005)
+            windows[0] = {**windows[0], "rect": [5, 0, 1925, 1040]}
+            assert "moved" in finished(c, series_id)["ended_early"]
+            r = c.get(f"/series/{series_id}/gif")
+            assert r.status_code == 200 and "moved" in r.headers["X-Bryes-Ended-Early"]
+            device.grab_area = lambda _rect: (_ for _ in ()).throw(OSError("private detail"))
+            with patch("devices.series.log.exception"):
+                series_id = c.post("/series", json={"window": "0x1a", "rect": [0, 0, 50, 50],
+                                                    "seconds": 1}).get_json()["id"]
+                finished(c, series_id)
+            r = c.get(f"/series/{series_id}")
+            assert r.status_code == 409 and "private" not in r.get_data(as_text=True)
+            assert c.get(f"/series/{series_id}/gif").status_code == 409
+        finally:
+            store.close()
+    print("PASS: a series ends when its window moves, and says so when it has no picture")
 
 
 def test_agent_watcher_configuration():
@@ -944,15 +1161,45 @@ def test_agent_watcher_configuration():
     print("PASS: the claims folder comes from one variable, and is optional")
 
 
+def test_talk_key_configuration():
+    made = []
+
+    def listener(*callbacks, talk_key):
+        made.append(talk_key)
+        return FakeWatch(*callbacks)
+
+    with patch.object(_bridge, "InputWatch", listener), \
+            patch.dict(_bridge.os.environ, {"BRYES_TALK_KEY": "ctrlright"}):
+        _bridge.make_app()
+        _bridge.os.environ["BRYES_TALK_KEY"] = "ctrl"
+        try:
+            _bridge.make_app()
+        except SystemExit as exc:
+            assert "BRYES_TALK_KEY" in str(exc) and "'ctrl'" in str(exc), exc
+        else:
+            raise AssertionError("the Bridge started with a talk key that does not exist")
+        del _bridge.os.environ["BRYES_TALK_KEY"]
+        _bridge.make_app()
+    assert made == [0xA3, None], made
+    print("PASS: the talk key comes from one variable, is optional, and a wrong one stops the start")
+
+
 if __name__ == "__main__":
     test_control_routes()
     test_paused_input_is_refused_and_looking_is_not()
     test_raising_after_a_pause_is_part_of_looking()
     test_task_routes()
     test_a_lost_listener_stops_the_batch()
+    test_nothing_is_sent_when_no_hand_would_be_noticed()
     test_a_stop_ends_whatever_is_running()
     test_controls_route()
+    test_what_a_caller_has_seen()
+    test_series_routes()
+    test_series_of_a_control()
+    test_series_and_input_do_not_wait_for_each_other()
+    test_series_follows_its_window()
     test_agent_watcher_configuration()
+    test_talk_key_configuration()
     test_target_resolver()
     test_target_routes()
     test_focused_capture()

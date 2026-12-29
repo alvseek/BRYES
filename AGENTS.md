@@ -13,15 +13,21 @@ computer-use agent: screenshot → decide → click).
 
 ## Procedures
 
-Two project procedures live in `docs/procedures/`, each also served as a skill:
+These project procedures live in `docs/procedures/`. The first three are also served as skills:
 
 - **[Make a lesson](docs/procedures/make-a-lesson.md)** (`/make-lesson`) — build a teaching page
   from real screenshots (`capture.py` + `lesson.py`, output under `lessons/`).
 - **[Drive the desktop](docs/procedures/drive-the-desktop.md)** (`/drive-desktop`) — operate a real
   Windows application through the host body, which needs `BRYES_ALLOW_HOST=1` and targets a window
   handle it started.
+- **[Test a visual change](docs/procedures/test-visual-change.md)** (`/test-visual-change`) — for the agent
+  that changed anything one can see: capture, check the log and pictures, fix, repeat, report with a picture
+  or GIF. A project's own values stay in that project's notes.
+- **[Operate an app](docs/procedures/operate-an-app.md)** — the instructions of the screen worker, a lean
+  agent with limited rights. Every word is paid for at each of its steps. How to start it:
+  [workers/README.md](workers/README.md).
 
-To use both from another project, install them globally: `setup-scripts\setup-all-claude-code.bat`
+To use the first three from another project, install them globally: `setup-scripts\setup-all-claude-code.bat`
 (Claude Code commands) or `setup-scripts\setup-all-opencode.bat` (OpenCode skills). The installed
 file is a pointer to `docs/procedures/`, so an edit needs no reinstall; re-run the installer only
 when a procedure is added or renamed, or when this clone moves.

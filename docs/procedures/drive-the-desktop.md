@@ -102,6 +102,18 @@ Crop bounds are original full-resolution monitor-frame pixels, not points from t
 smaller overview. Each capture is a new moment. Enlargement helps inspection but cannot
 recover missing detail.
 
+To watch something that moves, such as an animation, start a [picture series](../../api/README-Bridge.md#picture-series)
+of its area and then act; the series does not wait for your input, nor your input for it:
+
+```powershell
+python api/bridge_client.py series --rect 100 200 1380 920 --seconds 5
+python api/bridge_client.py series-sheet <id> played --wait
+```
+
+The sheet shows all pictures in reading order. Check the rate it reached before you conclude anything:
+what happened between two pictures was not seen. To show it to the user, take the series with
+`--per-second 20` and save a GIF with `series-gif <id> played`. Delete the series when you are done with it.
+
 ## 4. Act, then verify
 
 Measure points on the saved image and use `--from` so the server maps them back to the
@@ -153,17 +165,21 @@ The user can take the mouse or keyboard at any moment, and that always wins. The
 
 | `reason` | What to do |
 |---|---|
-| `checking_with_user` | The mouse moved, perhaps by accident. Ask the user: "The mouse moved. Did you mean to take over?" Yes: run `takeover`. No: run `resume`. While waiting, read `control` now and then. After one quiet minute it returns to `running` by itself, and you may go on. |
+| `checking_with_user` | The mouse moved, perhaps by accident. Ask the user: "The mouse moved. Did you mean to take over?" Yes: run `takeover`. No: run `resume`. While waiting, read `control` now and then. After 30 quiet seconds it returns to `running` by itself, and you may go on. |
 | `user_took_over` | Stop, say where you are, and wait until the user tells you to continue. Then run `resume`. |
 | `stopped` | The same as `user_took_over`. |
 
 **Never run `resume` on your own judgement.** The Bridge cannot tell who called it, so this rule is
-what keeps the user in control. A silent or idle user has not said continue; only the quiet minute of
+what keeps the user in control. A silent or idle user has not said continue; only the 30 quiet seconds of
 `checking_with_user` ends without an answer. If the user asks you to stop, run `stop` first and
 answer second.
 
 After any pause, take a new capture, look at it, and decide again. The interrupted action is not
 finished for you, and part of it may have been done. The Bridge answers 409 until that capture exists.
+
+**A change you did not make is the user's hand too**, also when the Bridge still says `running`: a value other than you
+typed, a selection or window that changed between two steps. Do not repair it and do not go on. Release the input, say
+what you saw, and ask. Only what the application does with your input, such as formatting it, is no hand.
 
 ## 6. Handle failure and finish
 

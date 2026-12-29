@@ -5,13 +5,13 @@
     running            -> checking_with_user  the mouse moved by hand
     running            -> user_took_over      a click or key by hand
     checking_with_user -> user_took_over      Alvi says yes, or any more input by hand
-    checking_with_user -> running             Alvi says no, or one quiet minute passes
+    checking_with_user -> running             Alvi says no, or 30 quiet seconds pass
     any of these       -> stopped             stop
     user_took_over     -> running             Alvi says continue
     stopped            -> running             Alvi says continue
 
 Nothing here calls Windows, and both clocks come from outside, so every rule is tested without
-waiting. No timer runs either: the quiet minute is settled whenever somebody asks.
+waiting. No timer runs either: the quiet time is settled whenever somebody asks.
 
 `SharedHands` joins it to the input listener and to the agent that holds the reservation, both
 given from outside: it listens only while that is needed, and frees what a finished agent held.
@@ -29,8 +29,8 @@ STOPPED = "stopped"
 USER = "user_took_over"
 CHECKING = "checking_with_user"
 
-QUIET_SECONDS = 60.0
-WATCH_SECONDS = 1.0          # how often a waiting reservation or quiet minute is looked at
+QUIET_SECONDS = 30.0
+WATCH_SECONDS = 1.0          # how often a waiting reservation or quiet time is looked at
 
 log = logging.getLogger(__name__)
 
@@ -106,7 +106,7 @@ class Control:
     """The state, the reservation and the fresh-look rule. Safe to call from any thread."""
 
     def __init__(self, clock=time.monotonic, now=lambda: datetime.now(UTC)):
-        """`clock` measures the quiet minute; `now` only dates `quiet_until` for people."""
+        """`clock` measures the quiet time; `now` only dates `quiet_until` for people."""
         self._clock = clock
         self._now = now
         self._lock = threading.Lock()
@@ -134,7 +134,7 @@ class Control:
         self._interrupt = Interrupt()
 
     def _settle(self):
-        """A quiet minute that has passed ends the check: the movement was an accident."""
+        """Quiet seconds that have passed end the check: the movement was an accident."""
         if self._state == CHECKING and self._clock() >= self._deadline:
             self._run()
 
@@ -309,6 +309,16 @@ class SharedHands:
             with self._lock:
                 self._acting -= 1
                 self.tick()
+
+    def confirm_listening(self):
+        """Before each action: would a hand be noticed now? When not, input is paused, which sets the
+        interrupt. So the caller looks at that next, and sends nothing."""
+        try:
+            self.watch.check_listening()
+        except RuntimeError:
+            log.exception("the user's hand would not be noticed, so input is paused")
+            if self.control.snapshot()["state"] == RUNNING:
+                self.control.hand_moved()
 
     def confirm_sent(self):
         """Check that the listener saw what was just sent. When it did not, input is paused."""

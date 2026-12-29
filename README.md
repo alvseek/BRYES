@@ -154,6 +154,7 @@ the lesson pipeline build on it, see [docs/procedures/make-a-lesson.md](docs/pro
 | `CHROME_START_URL` | URL Chrome auto-boots to in the container. | `https://www.tokopedia.com` (default `google.com`) |
 | `BRYES_ALLOW_HOST` | Allow the Windows body to **drive the real desktop**. Unset means the host is capture-only, and `device="windows"` refuses before a body is built. | `1` |
 | `BRYES_ACTIVITY_CLAIMS` | Folder where an activity tracker (such as Joro Awake) keeps its claims. The Windows Bridge then also ends a task's reservation when that agent's work is finished ([ADR-010](docs/adr/2026-12-26-shared-desktop-control.md)). Unset: only the end of the agent's process counts. | *(a folder path)* |
+| `BRYES_TALK_KEY` | The key the user holds to speak to the agent, so that the Windows Bridge does not take it as their hand on the keyboard ([what counts](api/README-Bridge.md#the-talk-key)). One of `ctrlleft`, `ctrlright`, `shiftleft`, `shiftright`, `altleft`, `altright`, `capslock`, `f1` to `f24`. Unset: every key counts. Any other value stops the Bridge from starting. | `ctrlright` |
 | `BRYES_ALLOW_HOST_SHELL` | Allow `shell` on the **real machine**. Its own switch, because a click can be undone and a recursive delete cannot. Still needs `BRYES_ALLOW_HOST`. | `1` |
 
 ---
@@ -235,7 +236,11 @@ saved to a transcript under `artifacts/runs/` (via [runlog.py](runlog.py)).
 | `python agent/test_key_hold.py` | Model-free loop test for `key_hold` (clamp + skip) |
 | `python api/bridge-windows.py` | Start the **Windows Bridge** ([reference](api/README-Bridge.md)) on `127.0.0.1:8110` |
 | `python api/test_control.py` / `python api/test_bridge.py` / `python api/test_bridge_client.py` | Model-free Bridge tests (states, routes, client) |
-| `python devices/test_host_input.py` / `test_input_watch.py` / `test_agent_alive.py` / `test_controls.py` | Model-free tests of the sender, the input listener, the agent watcher and the controls reader |
+| `python devices/test_host_input.py` / `test_input_watch.py` / `test_agent_alive.py` / `test_controls.py` / `test_series.py` / `test_raw_input.py` | Model-free tests of the sender, the input listener, the agent watcher, the controls reader and the picture series |
+| `python workers/screen_worker.py define --munnin <address>` | Make the [screen worker](workers/README.md)'s definition for this PC |
+| `python workers/test_screen_worker.py` / `python samples/test_samples.py` | Model-free tests of the screen worker's limits and of the [practice cases](samples/README.md) |
+| `python workers/smoke_screen_worker.py` | Real workers against a made-up desktop; costs model calls |
+| `python devices/hand_probe.py` | Shows for 30 seconds which input by hand reaches the listeners, as counts only |
 | `python api/server.py` | Start the obsolete host **task API** ([ADR-008](docs/adr/2026-07-19-task-invocation-api.md)) on `127.0.0.1:8100` |
 | `python api/test_jobs.py` / `python api/test_server.py` | Model-free task-API tests (JobManager + routes) |
 | `ruff check .` | Lint (config in [ruff.toml](ruff.toml)) |

@@ -28,7 +28,7 @@ flowchart TD
     I --> P{"Did the person step in?"}
     P -->|No| J["Look again and compare<br/>with what was expected"]
     P -->|Mouse moved only| P1["Ask whether they meant to take over"]
-    P1 -->|No, or a quiet minute| G
+    P1 -->|No, or 30 quiet seconds| G
     P1 -->|Yes, or any more input| P2["Wait<br/>until they say continue"]
     P -->|Stopped it, clicked or typed| P2
     P2 -->|They say continue| G
@@ -59,7 +59,7 @@ possible, the job cannot be finished, and the gap is reported rather than worked
   end. Leave shared processes running.
 - **The person always wins.** The desktop is theirs. A stop, a click or a key press ends the action
   under way, and the agent continues only when they say so. A mouse movement alone may be an
-  accident, so it raises a question, and one quiet minute answers it. After any pause the agent looks
+  accident, so it raises a question, and 30 quiet seconds answer it. After any pause the agent looks
   again before it decides.
 - **Look before you act, and look again after.** Every picture is a moment; a window that moved,
   a layout that changed or a stale image makes the next action wrong.

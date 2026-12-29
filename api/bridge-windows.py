@@ -10,10 +10,16 @@ by description, and acts at a pixel; BRYES does as it is told and reports what i
   GET  /screenshot?window=<id>            -> PNG of the body's current frame, 1:1
   GET  /downscaleshot?window=&scale=0.5   -> PNG scaled down, with the mapping headers
   GET  /upscaleshot?window=&x1=&y1=&x2=&y2=&scale=2 -> PNG of that crop, enlarged, same headers
-  GET  /controls?window=<id>              -> {supported, controls: [{role, name, rect, ...}]}
+  GET  /controls?window=<id>[&part=page]  -> {supported, controls: [{role, name, rect, ...}]}
   POST /act      {window, type, x?, y?, x2?, y2?, text?, key?, seconds?, direction?, miliseconds?,
                   task_id?}
   POST /locate   {window, instruction}    -> {x, y}
+  POST /series   {window, seconds, rect | control, per_second?, size?} -> {id, state, ...}
+  GET  /series/<id>                       -> PNG sheet of all pictures (202 and JSON while running)
+  GET  /series/<id>/pictures              -> {state, pictures: [{number, seconds}], ...}
+  GET  /series/<id>/pictures/<number>     -> PNG of one picture at full size, same mapping headers
+  GET  /series/<id>/gif[?width=640]       -> GIF at the real speed (202 and JSON while running)
+  DELETE /series/<id>                     -> {deleted}
   GET  /profiles?path=<a/b>               -> {path, visual, operating}
   GET  /control                           -> {state, look_needed, quiet_until?, owner?}
   POST /stop, /resume, /takeover          -> the same
@@ -62,12 +68,22 @@ from werkzeug.exceptions import HTTPException  # noqa: E402
 from api.control import Control, Paused, Refused, SharedHands, TaskHeld  # noqa: E402
 from devices.agent_alive import AgentAlive  # noqa: E402
 from devices.controls import ControlsUnavailable, read_controls  # noqa: E402
-from devices.input_watch import InputWatch  # noqa: E402
+from devices.input_watch import InputWatch, talk_key_code  # noqa: E402
+from devices.series import (  # noqa: E402
+    GIF_WIDTH,
+    PER_SECOND,
+    SIZE,
+    SeriesDeleted,
+    SeriesRefused,
+    SeriesStore,
+    plan,
+)
 from devices.windows import (  # noqa: E402
     Interrupted,
     WindowsDevice,
     host_allowed,
     monitor_rect,
+    owned_popups,
     pointer_in_rect,
 )
 from eyes.client import locate as eyes_locate  # noqa: E402
@@ -165,6 +181,15 @@ def _device_factory(hwnd):
 def _agent_alive(pid, session):
     """The watcher of a reserving agent; the claims folder is optional configuration."""
     return AgentAlive(pid, session, os.environ.get("BRYES_ACTIVITY_CLAIMS"))
+
+
+def _input_listener(*callbacks):
+    """The input listener. A wrong talk key stops the start: every sentence would pause the agent."""
+    try:
+        talk_key = talk_key_code(os.environ.get("BRYES_TALK_KEY"))
+    except ValueError as exc:
+        raise SystemExit(f"FAIL: BRYES_TALK_KEY: {exc}") from exc
+    return InputWatch(*callbacks, talk_key=talk_key)
 
 
 def frame_rect_for(hwnd):
@@ -291,6 +316,28 @@ def _crop_arg(args, size):
     return (x1, y1, x2, y2)
 
 
+def _series_control(wanted, found, size):
+    """The rectangle of the one control a series asks for, cut to the frame."""
+    by_id = isinstance(wanted, dict) and set(wanted) == {"automation_id"}
+    by_name = isinstance(wanted, dict) and set(wanted) == {"role", "name"}
+    if not (by_id or by_name) or not all(isinstance(v, str) and v for v in wanted.values()):
+        abort(400, description="control needs an automation_id, or a role and a name")
+    matches = [c for c in found["controls"] if all(c.get(k) == v for k, v in wanted.items())]
+    if not matches:
+        partly = " among those read; there may be more" if found.get("limit_reached") else ""
+        abort(404, description=f"no such control{partly}")
+    if len(matches) > 1:
+        response = jsonify({"error": "Conflict", "description": "multiple matching controls",
+                            "matches": matches})
+        response.status_code = 409
+        abort(response)
+    x1, y1, x2, y2 = matches[0]["rect"]
+    rect = (max(0, x1), max(0, y1), min(size[0], x2), min(size[1], y2))
+    if rect[0] >= rect[2] or rect[1] >= rect[3]:
+        abort(409, description="that control is outside the frame")
+    return rect
+
+
 def _shot_response(png, scale, origin, frame):
     """A PNG with the numbers a caller needs to map what it sees back to frame pixels.
 
@@ -306,15 +353,18 @@ def _shot_response(png, scale, origin, frame):
 
 
 def make_app(device_factory=None, locator=None, window_lister=None, frame_provider=None,
-             hands=None, controls_reader=None):
+             hands=None, controls_reader=None, series_store=None):
     """The Flask app, with every outside dependency injectable so the surface tests model-free."""
     factory = device_factory or _device_factory
     eyes = locator or eyes_locate
     lister = window_lister or list_windows_with_handles
     frame_of = frame_provider or frame_rect_for
-    hands = hands or SharedHands(Control(), InputWatch, _agent_alive)
+    hands = hands or SharedHands(Control(), _input_listener, _agent_alive)
     control = hands.control
     controls_of = controls_reader or read_controls
+    kept = series_store or SeriesStore()
+    # Per window: the popups a caller has seen, and whether something was typed after that look.
+    looks = {}
 
     app = Flask(__name__)
 
@@ -368,7 +418,9 @@ def make_app(device_factory=None, locator=None, window_lister=None, frame_provid
     def _device_for(hwnd):
         if hwnd is None:
             abort(400, description="a window id is required (see GET /windows)")
-        return device_call(factory, hwnd)
+        device = device_call(factory, hwnd)
+        device.seen_popups, device.typed = looks.get(hwnd, (frozenset(), False))
+        return device
 
     @app.get("/health")
     def health():
@@ -454,6 +506,7 @@ def make_app(device_factory=None, locator=None, window_lister=None, frame_provid
             if raise_window:
                 bring_forward(device, hwnd, win, task_id)
             look = control.look_started()
+            looks[hwnd] = owned_popups(hwnd), False
             png = device_call(device.screenshot)
         if kind == "plain":
             response = send_file(io.BytesIO(png), mimetype="image/png")
@@ -472,6 +525,9 @@ def make_app(device_factory=None, locator=None, window_lister=None, frame_provid
         """Hover over the window, which raises it. This is input, so it is refused like input."""
         with hands.acting(task_id, look_first=False) as signal:
             give_hands(device, signal)
+            hands.confirm_listening()
+            if signal.is_set():
+                raise Paused(signal.reason, signal.quiet_until)
             pos = device_call(device.pointer)
             if pos is None:
                 abort(503, description="pointer position is unavailable")
@@ -585,13 +641,17 @@ def make_app(device_factory=None, locator=None, window_lister=None, frame_provid
             give_hands(device, signal)
             for index, action in enumerate(actions):
                 try:
+                    hands.confirm_listening()
                     if signal.is_set():
                         raise Interrupted
                     if action["type"] == "delay":
                         if signal.wait(action["miliseconds"] / 1000):
                             raise Interrupted
                     else:
-                        device.act(action)
+                        try:
+                            device.act(action)
+                        finally:
+                            looks[hwnd] = device.seen_popups, device.typed
                         hands.confirm_sent()
                 except Interrupted:
                     out = {"ok": False, "error": "Interrupted", **pause_fields(signal),
@@ -640,12 +700,122 @@ def make_app(device_factory=None, locator=None, window_lister=None, frame_provid
     @app.get("/controls")
     def controls():
         """What the window publishes about itself: no image, no model, no input, no lock."""
+        part = request.args.get("part", "window")
+        if part not in ("window", "page"):
+            abort(400, description="part must be window or page")
         hwnd, _ = _resolve_target(request.args, lister)
         left, top, _, _ = frame_of(hwnd)
+        seen = owned_popups(hwnd)
         try:
-            return jsonify(controls_of(hwnd, (left, top)))
+            answer = controls_of(hwnd, (left, top), part == "page")
         except ControlsUnavailable as exc:
             abort(503, description=str(exc))
+        # A page's list does not hold what the browser opened over it, and with `quiet` nobody looks.
+        if answer.get("part") != "page" and "quiet" not in request.args:
+            looks[hwnd] = seen, False
+        return jsonify(answer)
+
+    @app.post("/series")
+    def start_series():
+        """Watch one area for a while. No action lock is taken and no input sent, so /act works."""
+        if not request.is_json:
+            abort(415, description="send application/json")
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            abort(400, description="send a JSON object")
+        if ("rect" in body) == ("control" in body):
+            abort(400, description="send either rect or control")
+        seconds, per_second = body.get("seconds"), body.get("per_second", PER_SECOND)
+        for name, value in (("seconds", seconds), ("per_second", per_second)):
+            if not _finite_number(value):
+                abort(400, description=f"{name} must be a finite number")
+        size = body.get("size", list(SIZE))
+        if not isinstance(size, list) or len(size) != 2 or any(type(v) is not int for v in size):
+            abort(400, description="size must contain two integers")
+        hwnd, win = _resolve_target(body, lister)
+        left, top, right, bottom = frame_of(hwnd)
+        frame = (right - left, bottom - top)
+        if "rect" in body:
+            rect = body["rect"]
+            if not isinstance(rect, list) or len(rect) != 4:
+                abort(400, description="rect must contain x1, y1, x2 and y2")
+            rect = _crop_arg(dict(zip(("x1", "y1", "x2", "y2"), rect, strict=True)), frame)
+        else:
+            try:
+                rect = _series_control(body["control"], controls_of(hwnd, (left, top)), frame)
+            except ControlsUnavailable as exc:
+                abort(503, description=str(exc))
+        device = _device_for(hwnd)
+
+        def still_there():
+            return any(w["id"] == win["id"] and w["rect"] == win["rect"] for w in lister())
+
+        try:
+            series = kept.start(plan(rect, frame, seconds, per_second, size), device.grab_area,
+                                still_there)
+        except ValueError as exc:
+            abort(400, description=str(exc))
+        except SeriesRefused as exc:
+            abort(409, description=str(exc))
+        return jsonify(series.info())
+
+    def series_of(series_id):
+        series = kept.get(series_id)
+        if series is None:
+            abort(404, description="no such series; it may have been deleted")
+        return series
+
+    @app.get("/series/<series_id>")
+    def series_sheet(series_id):
+        series = series_of(series_id)
+        info = series.info()
+        if info["state"] == "running":
+            return jsonify(info), 202
+        png = series.sheet()
+        if png is None:
+            abort(409, description=f"the series has no sheet: {series.ended_early}")
+        return send_file(io.BytesIO(png), mimetype="image/png")
+
+    @app.get("/series/<series_id>/pictures")
+    def series_pictures(series_id):
+        return jsonify(series_of(series_id).info())
+
+    @app.get("/series/<series_id>/pictures/<int:number>")
+    def series_picture(series_id, number):
+        series = series_of(series_id)
+        png = series.picture(number)
+        if png is None:
+            abort(404, description="the series has no picture with that number")
+        return _shot_response(png, 1, series.plan.rect[:2], series.plan.frame)
+
+    @app.get("/series/<series_id>/gif")
+    def series_gif(series_id):
+        """Made in this request's own thread, without any lock another route waits for."""
+        width = request.args.get("width", str(GIF_WIDTH))
+        if not re.fullmatch(r"[0-9]{1,9}", width):
+            abort(400, description="width must be a whole number")
+        series = series_of(series_id)
+        info = series.info()
+        if info["state"] == "running":
+            return jsonify(info), 202
+        try:
+            gif = series.gif(int(width))
+        except ValueError as exc:
+            abort(400, description=str(exc))
+        except SeriesDeleted as exc:
+            abort(404, description=str(exc))
+        if gif is None:
+            abort(409, description=f"the series has no picture: {series.ended_early}")
+        response = send_file(io.BytesIO(gif), mimetype="image/gif")
+        if series.ended_early:
+            response.headers["X-Bryes-Ended-Early"] = series.ended_early
+        return response
+
+    @app.delete("/series/<series_id>")
+    def delete_series(series_id):
+        if not kept.delete(series_id):
+            abort(404, description="no such series; it may have been deleted")
+        return jsonify({"deleted": True})
 
     def refuse_web_pages():
         """These routes take no body, so the JSON rule cannot keep a page in a tab out."""

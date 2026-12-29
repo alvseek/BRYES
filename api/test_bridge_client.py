@@ -274,6 +274,75 @@ def test_shared_control_commands():
     print("PASS: control, reservation and controls commands work against the server's routes")
 
 
+def test_series_commands():
+    """The series commands against the real routes, with made-up pictures."""
+    from test_bridge import shared
+
+    from devices.series import SeriesStore
+
+    with tempfile.TemporaryDirectory() as folder:
+        store = SeriesStore(Path(folder) / "kept")
+        app_client, _, _ = shared(series_store=store, controls_reader=lambda *_: {
+            "supported": True, "controls": [
+                {"role": "Pane", "name": "View", "automation_id": "view", "rect": [0, 0, 60, 30]}]})
+        client = bc.BridgeClient(base="http://example.test", out=Path(folder) / "shots")
+
+        def open_request(req):
+            url, method, data = ((req, "GET", None) if isinstance(req, str)
+                                 else (req.full_url, req.get_method(), req.data))
+            r = app_client.open(url.removeprefix("http://example.test"), method=method, data=data,
+                                content_type="application/json" if data else None)
+            if r.status_code >= 400:
+                raise bc.BridgeError(f"HTTP {r.status_code}: {r.get_data(as_text=True)}")
+            answer = io.BytesIO(r.data)
+            answer.headers = r.headers
+            return answer
+
+        client._open = open_request
+
+        def run(*argv, code=0):
+            with patch("sys.stdout", new_callable=io.StringIO) as out, \
+                    patch("sys.stderr", new_callable=io.StringIO) as err:
+                assert bc.main(list(argv)) == code, (argv, err.getvalue())
+            return out.getvalue() if code == 0 else err.getvalue()
+
+        window = ["--window", "0x1a", "series"]
+        try:
+            with patch.object(bc, "BridgeClient", return_value=client):
+                info = json.loads(run(*window, "--rect", "10", "20", "50", "40", "--seconds", "0.2",
+                                      "--per-second", "10", "--size", "20", "20"))
+                assert info["rect"] == [10, 20, 50, 40] and info["size"] == [20, 10]
+                assert info["per_second"] == 10
+                shown = run("series-sheet", info["id"], "slash", "--wait")
+                assert "columns=2" in shown and "(asked 10)" in shown and "WARN" not in shown
+                assert (client.out / "slash.png").read_bytes().startswith(b"\x89PNG")
+                saved = json.loads((client.out / "slash.json").read_text(encoding="utf-8"))
+                assert saved["state"] == "done" and saved["pictures"][0]["number"] == 1
+                shown = run("series-gif", info["id"], "slash")
+                assert "slash.gif" in shown and "megabytes=0.0" in shown and "WARN" not in shown
+                assert (client.out / "slash.gif").read_bytes().startswith(b"GIF")
+                assert "width must be" in run("series-gif", info["id"], "x", "--width", "9", code=1)
+                store.get(info["id"]).ended_early = "the window moved"
+                assert "WARN: ended early: the window moved" in run("series-gif", info["id"], "cut")
+                run("series-picture", info["id"], "1", "first")
+                # So a point on that picture can be used with `act --from first`.
+                assert client.load_mapping("first") == {
+                    "scale": 1.0, "origin": [10, 20], "frame": [100, 100]}
+                assert json.loads(run("series-delete", info["id"])) == {"deleted": True}
+                assert "404" in run("series-sheet", info["id"], "slash", code=1)
+
+                for named in (["--control", "view"], ["--role", "Pane", "--name", "View"]):
+                    info = json.loads(run(*window, *named, "--seconds", "30"))
+                    assert info["rect"] == [0, 0, 60, 30] and info["per_second"] == 5
+                    for command in ("series-sheet", "series-gif"):
+                        assert "still running" in run(command, info["id"], "x", code=1)
+                    run("series-delete", info["id"])
+                assert "either rect or control" in run(*window, "--seconds", "1", code=1)
+        finally:
+            store.close()
+    print("PASS: series commands start, wait, save the sheet with its times, and delete")
+
+
 def test_agent_process():
     from devices import agent_alive
 
@@ -395,6 +464,7 @@ if __name__ == "__main__":
     test_focused_http_request()
     test_cli_error_exit()
     test_shared_control_commands()
+    test_series_commands()
     test_agent_process()
     test_settle_option_removed()
     test_json_action_requests()
