@@ -12,17 +12,17 @@
 ---
 
 ## **OBJECTIVES**
-Give BRYES agency over its own **embodiment**. At task start — *before* the perceive→act loop, text-only (there's no body to screenshot yet) — the Brain reads a catalog ([profiles/index.md](../profiles/index.md)) and picks **{ which device/body, which app-profiles }**, or picks **no body at all** for a pure-answer task. This replaces hand-passing `profile="android/whatsapp"` to `run()`. The mind chooses its body per task (ADR-002's "one mind, swappable bodies" made active), then runs the normal loop from a screen overview — or, when no body is needed, just answers.
+Give BRYES agency over its own **embodiment**. At task start — *before* the perceive→act loop, text-only (there's no body to screenshot yet) — the Brain reads a catalog ([profiles/index.md](../../profiles/index.md)) and picks **{ which device/body, which app-profiles }**, or picks **no body at all** for a pure-answer task. This replaces hand-passing `profile="android/whatsapp"` to `run()`. The mind chooses its body per task (ADR-002's "one mind, swappable bodies" made active), then runs the normal loop from a screen overview — or, when no body is needed, just answers.
 
 ### **Related Documents**
-- [docs/adr/2026-07-15-device-interface.md](../docs/adr/2026-07-15-device-interface.md) — ADR-002, the `Device` abstraction this builds on (bodies + Capabilities)
-- [profiles.py](../profiles.py) + [profiles/android/profile.md](../profiles/android/profile.md), [profiles/android/whatsapp/profile.md](../profiles/android/whatsapp/profile.md) — the profile (knowledge) system
-- [docs/adr/2026-07-16-structured-output-standard.md](../docs/adr/2026-07-16-structured-output-standard.md) — ADR-005, structured-output mechanism the picker reuses
-- [docs/standards/quality-standard.md](../docs/standards/quality-standard.md) — quality dimensions applied at review
+- [docs/adr/2026-07-15-device-interface.md](../../docs/adr/2026-07-15-device-interface.md) — ADR-002, the `Device` abstraction this builds on (bodies + Capabilities)
+- [profiles.py](../../profiles.py) + [profiles/android/profile.md](../../profiles/android/profile.md), [profiles/android/whatsapp/profile.md](../../profiles/android/whatsapp/profile.md) — the profile (knowledge) system
+- [docs/adr/2026-07-16-structured-output-standard.md](../../docs/adr/2026-07-16-structured-output-standard.md) — ADR-005, structured-output mechanism the picker reuses
+- [docs/standards/quality-standard.md](../../docs/standards/quality-standard.md) — quality dimensions applied at review
 - New ADR (this feature) — created in Phase 2 (section G)
 
 ### **SUCCESS CRITERIA**
-- [ ] [profiles/index.md](../profiles/index.md) exists — hand-authored, fixed markdown format (`## <body>` sections; `` `<path>` — description `` items). A minimal `profiles/linux/profile.md` exists so the container body is representable.
+- [ ] [profiles/index.md](../../profiles/index.md) exists — hand-authored, fixed markdown format (`## <body>` sections; `` `<path>` — description `` items). A minimal `profiles/linux/profile.md` exists so the container body is representable.
 - [ ] The Brain picks `{device, profiles}` **upfront** (before any screenshot) from the catalog via `structured_call` (ADR-005), returning `Embodiment(device: str|None, profiles: list[str], reason: str)`.
 - [ ] `run()` with **no** `device`/`profile` args → picks, derives+instantiates the body, loads the (possibly multiple) profiles, runs the loop; with **explicit** args → forced, no pick.
 - [ ] `load_profiles(list)` merges multiple profile inheritance chains, de-duplicating the shared OS base.
@@ -96,28 +96,28 @@ run(goal, device=None, profile=None)
 
 ### Component 1: The catalog (hand-authored)
 - **Purpose**: The menu the Brain picks from — bodies at the `##` level, profiles beneath. Also makes the container body representable.
-- **Key Files**: NEW [profiles/index.md](../profiles/index.md) (fixed markdown: `## <body>` + `` - `<path>` — desc `` items); NEW [profiles/linux/profile.md](../profiles/linux/profile.md) (minimal desktop base).
+- **Key Files**: NEW [profiles/index.md](../../profiles/index.md) (fixed markdown: `## <body>` + `` - `<path>` — desc `` items); NEW [profiles/linux/profile.md](../../profiles/linux/profile.md) (minimal desktop base).
 
 ### Component 2: Profile loading — multi-path merge
 - **Purpose**: Load and merge *several* profile chains into one `{visual, operating}`, de-duplicating the shared OS base.
-- **Key Files**: [profiles.py](../profiles.py) — NEW `load_profiles(paths: list[str])`, `_iter_profile_files(path)`, `read_catalog()`, `profile_exists(path)`; refactor `load_profile(path)` → `load_profiles([path] if path else [])` (back-compat, single-path callers unaffected).
+- **Key Files**: [profiles.py](../../profiles.py) — NEW `load_profiles(paths: list[str])`, `_iter_profile_files(path)`, `read_catalog()`, `profile_exists(path)`; refactor `load_profile(path)` → `load_profiles([path] if path else [])` (back-compat, single-path callers unaffected).
 - **Core logic**: for each path, walk its segments yielding each existing `profile.md`; collect across all paths into an ordered, de-duplicated file list (OS base first, then apps in pick order); parse `Terms & Vocab` / `Visual` / `Operating` from each once; `_join` as today.
 
 ### Component 3: The picker + answerer (Brain)
 - **Purpose**: The upfront embodiment pick, and the no-body answer.
-- **Key Files**: [brain/client.py](../brain/client.py) — NEW `Embodiment` Pydantic model, `select_profiles(goal, catalog)`, `answer(goal)`; NEW `_PICK_PROMPT`.
+- **Key Files**: [brain/client.py](../../brain/client.py) — NEW `Embodiment` Pydantic model, `select_profiles(goal, catalog)`, `answer(goal)`; NEW `_PICK_PROMPT`.
 - **`Embodiment`**: `device: str | None` (`"android"` | `"linux"` | `None`), `profiles: list[str]` (paths under the device; may be empty), `reason: str`. Elicited via `structured_call` (ADR-005, `response_format json_schema`, strict:false, our Pydantic validation), same deepseek-primary + gemini-backup fallback loop as `decide`, `reasoning.effort="high"`, `schema_name="embodiment"`.
 - **`answer(goal)`**: reuses `structured_call` with a trivial `Answer(answer: str)` model (no *new* transport path, gets the model-fallback for free; strict:false ⇒ safe on reasoning models). Returns the plain answer string.
 
 ### Component 4: Orchestration (`run()`)
 - **Purpose**: Turn the pick (or the overrides) into a concrete body + profiles, then run the existing loop — or answer.
-- **Key Files**: [agent/loop.py](../agent/loop.py) — NEW `_ROOT_DEVICE = {"android": PhoneDevice, "linux": ContainerDevice}`, `_root_of(paths)` (shared first segment; raises on mixed), `_validate_under(root, paths)` (each path under `root` **and** `profile_exists`), `resolve_embodiment(goal, *, picker, read_catalog)` (PURE decision — no instantiation, injectable picker → unit-testable); `run()` selection stage + answer-only branch + override rules.
+- **Key Files**: [agent/loop.py](../../agent/loop.py) — NEW `_ROOT_DEVICE = {"android": PhoneDevice, "linux": ContainerDevice}`, `_root_of(paths)` (shared first segment; raises on mixed), `_validate_under(root, paths)` (each path under `root` **and** `profile_exists`), `resolve_embodiment(goal, *, picker, read_catalog)` (PURE decision — no instantiation, injectable picker → unit-testable); `run()` selection stage + answer-only branch + override rules.
 - **Fail-clearly**: unknown `root` → `RuntimeError`; body instantiation failure (e.g. `PhoneDevice()` on no/locked phone) → wrapped `RuntimeError("chose body '<root>' but it's unavailable: …")`. No substitution.
 - **Transcript**: the pick runs before `runlog.start` (which needs `device.caps`); after start, log the chosen embodiment as a note. Answer-only runs return before `runlog.start` (no device) — no run transcript (minor, noted).
 
 ### Component 5: Tests (offline / model-free)
 - **Purpose**: Prove every non-hardware piece without a phone or a live model.
-- **Key Files**: [profiles.py](../profiles.py) tests (extend/create `test_profiles.py`); NEW `agent/test_run_selection.py` (or top-level) for `resolve_embodiment` + the answer-only branch with a mocked picker/answerer.
+- **Key Files**: [profiles.py](../../profiles.py) tests (extend/create `test_profiles.py`); NEW `agent/test_run_selection.py` (or top-level) for `resolve_embodiment` + the answer-only branch with a mocked picker/answerer.
 
 <!-- OPTIONAL SECTION A -->
 ### Integration Architecture
@@ -202,7 +202,7 @@ sequenceDiagram
 
 <!-- OPTIONAL SECTION G -->
 ### ADR Output
-- **ADR File**: [docs/adr/2026-07-17-embodiment-selection.md](../docs/adr/2026-07-17-embodiment-selection.md) — ADR-006 (created during this planning phase).
+- **ADR File**: [docs/adr/2026-07-17-embodiment-selection.md](../../docs/adr/2026-07-17-embodiment-selection.md) — ADR-006 (created during this planning phase).
 - **Decision Summary**: The agent self-selects its embodiment (which `Device` body) and knowledge (which profiles) at task start via a Brain pick from a hand-authored catalog — including a no-body answer-only mode — replacing the hand-passed profile; builds on ADR-002 (Device) and ADR-005 (structured output).
 
 ---
@@ -298,21 +298,21 @@ I have to use this document as my **ONLY** source of truth to execute and track 
 
 ### Phase 1: Catalog + multi-profile loading
 - [x] **Step 1.1**: Create the catalog + linux base
-  - **Implementation Log**: Created [profiles/linux/profile.md](../profiles/linux/profile.md) (minimal desktop base — Terms & Vocab / Visual / Operating, matching `android/profile.md`'s shape: windowed GUI, focus, mouse+keyboard, shell available, X keysyms) and [profiles/index.md](../profiles/index.md) (fixed-format catalog: intro on how to pick, then `## android — …` and `## linux — …` sections listing `` - `<path>` — desc `` for `android`, `android/whatsapp`, `linux`).
+  - **Implementation Log**: Created [profiles/linux/profile.md](../../profiles/linux/profile.md) (minimal desktop base — Terms & Vocab / Visual / Operating, matching `android/profile.md`'s shape: windowed GUI, focus, mouse+keyboard, shell available, X keysyms) and [profiles/index.md](../../profiles/index.md) (fixed-format catalog: intro on how to pick, then `## android — …` and `## linux — …` sections listing `` - `<path>` — desc `` for `android`, `android/whatsapp`, `linux`).
   - **Testing Log**: Verified on disk — the 3 catalog paths (`android`, `android/whatsapp`, `linux`) each have a matching `profiles/<path>/profile.md`. Mechanical drift assertion added in Step 1.3.
   - **Success Criteria**: PASS — both files exist; every `` `path` `` in `index.md` resolves to a real `profile.md`.
   - **Tech Debts**: None.
   - **Result**: Catalog + linux base in place; the container body is now representable in the catalog.
 
 - [x] **Step 1.2**: `load_profiles(list)` + helpers in `profiles.py`
-  - **Implementation Log**: [profiles.py](../profiles.py): added `INDEX_FILE` const; `_iter_profile_files(path)` (yields each existing `profile.md` down a path); `load_profiles(paths)` (collects an ordered, de-duplicated file list across all paths — shared OS base once — then joins `Terms/Visual/Operating` via the same `_join`/UI-ELEMENTS-head as before); `read_catalog()`; `profile_exists(path)`. Refactored `load_profile(path)` → `load_profiles([path] if path else [])` (single-path output byte-identical to the old impl).
+  - **Implementation Log**: [profiles.py](../../profiles.py): added `INDEX_FILE` const; `_iter_profile_files(path)` (yields each existing `profile.md` down a path); `load_profiles(paths)` (collects an ordered, de-duplicated file list across all paths — shared OS base once — then joins `Terms/Visual/Operating` via the same `_join`/UI-ELEMENTS-head as before); `read_catalog()`; `profile_exists(path)`. Refactored `load_profile(path)` → `load_profiles([path] if path else [])` (single-path output byte-identical to the old impl).
   - **Testing Log**: Smoke via `python -c`: single==multi parity True; UI-ELEMENTS + whatsapp content present; dedup (base once) True; `profile_exists` true/false correct; catalog non-empty. Formal test in Step 1.3.
   - **Success Criteria**: PASS — single-path parity with old `load_profile`; multi merges base once; ruff clean.
   - **Tech Debts**: None.
   - **Result**: Multi-profile loading + catalog/existence helpers in place; existing single-path callers (the loop's feeding) unaffected.
 
 - [x] **Step 1.3**: Tests for Phase 1
-  - **Implementation Log**: Created [test_profiles.py](../test_profiles.py) (model-free, project `check()`/PASS-FAIL style): single==multi parity; chain-merge content; **dedup** (adding an ancestor path is a no-op + base phrase count == 1); empty/None safe; `profile_exists` true/false; catalog non-empty + ≥3 entries; **drift guard** (every `` `path` `` parsed from `index.md` resolves via `profile_exists`).
+  - **Implementation Log**: Created [test_profiles.py](../../test_profiles.py) (model-free, project `check()`/PASS-FAIL style): single==multi parity; chain-merge content; **dedup** (adding an ancestor path is a no-op + base phrase count == 1); empty/None safe; `profile_exists` true/false; catalog non-empty + ≥3 entries; **drift guard** (every `` `path` `` parsed from `index.md` resolves via `profile_exists`).
   - **Testing Log**: `python test_profiles.py` → ALL PASS, exit 0 (16 checks). One initial FAIL was a bad assertion (a term legitimately appears in both the glossary and the Visual prose) → replaced with the stronger "adding an ancestor is a no-op" dedup proof. `ruff check profiles.py test_profiles.py` → All checks passed.
   - **Success Criteria**: PASS — all checks green, offline, ruff clean.
   - **Tech Debts**: None.
@@ -320,21 +320,21 @@ I have to use this document as my **ONLY** source of truth to execute and track 
 
 ### Phase 2: The picker + answerer (Brain)
 - [x] **Step 2.1**: `Embodiment` + `select_profiles`
-  - **Implementation Log**: [brain/client.py](../brain/client.py): added `Embodiment(device: str|None, profiles: list[str], reason: str)` (field descriptions steer the pick — device = body-or-null, profiles under the device); `_PICK_PROMPT` (choose ONE body or null, profiles under it, null only when NO on-screen action needed, never mix bodies); `select_profiles(goal, catalog, *, model, timeout, retries)` via the new `_structured_with_fallback` helper (`schema_name="embodiment"`, `reasoning.effort="high"`), records the choice to the transcript. **DRY**: factored `_structured_with_fallback` (primary attempts → last escapes to `BACKUP_MODEL`, error-body recording) shared by the picker + answerer; `decide()` left untouched (it has its own enum post-validation retry).
+  - **Implementation Log**: [brain/client.py](../../brain/client.py): added `Embodiment(device: str|None, profiles: list[str], reason: str)` (field descriptions steer the pick — device = body-or-null, profiles under the device); `_PICK_PROMPT` (choose ONE body or null, profiles under it, null only when NO on-screen action needed, never mix bodies); `select_profiles(goal, catalog, *, model, timeout, retries)` via the new `_structured_with_fallback` helper (`schema_name="embodiment"`, `reasoning.effort="high"`), records the choice to the transcript. **DRY**: factored `_structured_with_fallback` (primary attempts → last escapes to `BACKUP_MODEL`, error-body recording) shared by the picker + answerer; `decide()` left untouched (it has its own enum post-validation retry).
   - **Testing Log**: `brain/test_embodiment.py` (Step 2.3) — parse + schema_name + fallback-escape + exhaustion, all green.
   - **Success Criteria**: PASS — returns a validated `Embodiment`; ruff clean.
   - **Tech Debts**: None (the picker call is unexercised **live** until Step 4.1 — noted there).
   - **Result**: The upfront embodiment pick exists, reusing the ADR-005 structured mechanism + model-fallback.
 
 - [x] **Step 2.2**: `answer(goal)`
-  - **Implementation Log**: [brain/client.py](../brain/client.py): added `Answer(answer: str)`, `_ANSWER_PROMPT`, and `answer(goal, *, model, timeout, retries)` — the no-body path, via the same `_structured_with_fallback` (`schema_name="answer"`), returns the plain answer string. Reuses the only transport (no duplicate plain-text HTTP path) and gets the model-fallback for free; strict:false keeps it safe on reasoning models.
+  - **Implementation Log**: [brain/client.py](../../brain/client.py): added `Answer(answer: str)`, `_ANSWER_PROMPT`, and `answer(goal, *, model, timeout, retries)` — the no-body path, via the same `_structured_with_fallback` (`schema_name="answer"`), returns the plain answer string. Reuses the only transport (no duplicate plain-text HTTP path) and gets the model-fallback for free; strict:false keeps it safe on reasoning models.
   - **Testing Log**: covered in Step 2.3 (`answer()` returns "Paris" from a canned `Answer`).
   - **Success Criteria**: PASS — returns a string; ruff clean.
   - **Tech Debts**: None.
   - **Result**: The answer-only path's Brain call exists.
 
 - [x] **Step 2.3**: Tests for the Brain layer
-  - **Implementation Log**: Created [brain/test_embodiment.py](../brain/test_embodiment.py) (model-free): monkeypatches `structured_call` + `_load_key` (and nulls `runlog`) — asserts `select_profiles` parses device/profiles + uses `schema_name="embodiment"`; `device=None` pick; `answer()` returns the string; the **fallback escape** (primary `StructuredError` → last attempt uses `BACKUP_MODEL`, tried primary first); total exhaustion → `RuntimeError`.
+  - **Implementation Log**: Created [brain/test_embodiment.py](../../brain/test_embodiment.py) (model-free): monkeypatches `structured_call` + `_load_key` (and nulls `runlog`) — asserts `select_profiles` parses device/profiles + uses `schema_name="embodiment"`; `device=None` pick; `answer()` returns the string; the **fallback escape** (primary `StructuredError` → last attempt uses `BACKUP_MODEL`, tried primary first); total exhaustion → `RuntimeError`.
   - **Testing Log**: `python brain/test_embodiment.py` → ALL PASS, exit 0 (9 checks). `ruff check brain/client.py brain/test_embodiment.py` → All checks passed.
   - **Success Criteria**: PASS — green, offline, ruff clean.
   - **Tech Debts**: None.
@@ -342,21 +342,21 @@ I have to use this document as my **ONLY** source of truth to execute and track 
 
 ### Phase 3: Orchestration (`run()`)
 - [x] **Step 3.1**: Resolution helpers
-  - **Implementation Log**: [agent/loop.py](../agent/loop.py): imports updated (`answer, select_profiles` from brain; `PhoneDevice` from devices; `load_profiles, profile_exists, read_catalog` from profiles). Added `_ROOT_DEVICE = {"android": PhoneDevice, "linux": ContainerDevice}`, `_make_device(root)` (instantiate + wrap failure as a clear `RuntimeError`, no substitution), `_root_of(paths)` (shared segment-0 or raise on mixed/empty), `_validate_under(root, paths)` (each path under root **and** `profile_exists`), and the PURE `resolve_embodiment(goal, *, picker, catalog_reader)` (injectable picker → answer/loop dict; raises on unknown body).
+  - **Implementation Log**: [agent/loop.py](../../agent/loop.py): imports updated (`answer, select_profiles` from brain; `PhoneDevice` from devices; `load_profiles, profile_exists, read_catalog` from profiles). Added `_ROOT_DEVICE = {"android": PhoneDevice, "linux": ContainerDevice}`, `_make_device(root)` (instantiate + wrap failure as a clear `RuntimeError`, no substitution), `_root_of(paths)` (shared segment-0 or raise on mixed/empty), `_validate_under(root, paths)` (each path under root **and** `profile_exists`), and the PURE `resolve_embodiment(goal, *, picker, catalog_reader)` (injectable picker → answer/loop dict; raises on unknown body).
   - **Testing Log**: import OK; smoke — `_root_of` mixed raises, `_validate_under` bad path raises, `_ROOT_DEVICE` maps correctly. Formalized in Step 3.3.
   - **Success Criteria**: PASS — pure (no instantiation), unit-testable; ruff clean.
   - **Tech Debts**: None.
   - **Result**: The decision layer exists and is hardware-free.
 
 - [x] **Step 3.2**: `run()` selection stage
-  - **Implementation Log**: [agent/loop.py](../agent/loop.py) `run()`: moved the cp1252-safe stdout reconfigure to the TOP; added the selection stage — (both `device`&`profile` None) → `resolve_embodiment(picker=select_profiles, catalog_reader=read_catalog)`; `answer` mode → `answer(goal)` + `return {"status":"answered", "answer", "reason"}` (no loop); loop mode → `_make_device(root)` + `profile_paths`. Forced `profile` (str|list) → `_root_of` + `_validate_under` + `device or _make_device(root)`. Forced `device` only → use it. Then `prof = load_profiles(profile_paths)` (was `load_profile(profile)`). Logs `embodiment_note` via `runlog.note` after `runlog.start`. Loop body untouched.
+  - **Implementation Log**: [agent/loop.py](../../agent/loop.py) `run()`: moved the cp1252-safe stdout reconfigure to the TOP; added the selection stage — (both `device`&`profile` None) → `resolve_embodiment(picker=select_profiles, catalog_reader=read_catalog)`; `answer` mode → `answer(goal)` + `return {"status":"answered", "answer", "reason"}` (no loop); loop mode → `_make_device(root)` + `profile_paths`. Forced `profile` (str|list) → `_root_of` + `_validate_under` + `device or _make_device(root)`. Forced `device` only → use it. Then `prof = load_profiles(profile_paths)` (was `load_profile(profile)`). Logs `embodiment_note` via `runlog.note` after `runlog.start`. Loop body untouched.
   - **Testing Log**: Step 3.3 (answer-only run returns answered without a device; forced mixed/bogus profiles raise pre-hardware).
   - **Success Criteria**: PASS — single forced profile behaves as before; auto/answer/override branches correct; ruff clean.
   - **Tech Debts**: Answer-only runs return before `runlog.start`, so they have no run transcript (minor — noted in plan).
   - **Result**: `run()` now self-selects its embodiment (or answers), with clean test overrides.
 
 - [x] **Step 3.3**: Tests for orchestration
-  - **Implementation Log**: Created [agent/test_run_selection.py](../agent/test_run_selection.py) (model-free, injected fake picker / monkeypatched `select_profiles`,`answer`,`_make_device`): `resolve_embodiment` answer-mode, loop-mode, unknown-body raise, mixed-root raise, nonexistent-profile raise; `run()` answer-only → `{status:"answered"}` with `_make_device` proven NOT called; `run()` forced mixed / bogus profiles raise before any hardware.
+  - **Implementation Log**: Created [agent/test_run_selection.py](../../agent/test_run_selection.py) (model-free, injected fake picker / monkeypatched `select_profiles`,`answer`,`_make_device`): `resolve_embodiment` answer-mode, loop-mode, unknown-body raise, mixed-root raise, nonexistent-profile raise; `run()` answer-only → `{status:"answered"}` with `_make_device` proven NOT called; `run()` forced mixed / bogus profiles raise before any hardware.
   - **Testing Log**: `python agent/test_run_selection.py` → ALL PASS, exit 0 (8 checks). `ruff check agent/loop.py agent/test_run_selection.py` → All checks passed. Re-ran the model-free suite (profiles, embodiment, run_selection, type_into) → all PASS (no regressions).
   - **Success Criteria**: PASS — green, offline, ruff clean.
   - **Tech Debts**: None.
@@ -378,7 +378,7 @@ I have to use this document as my **ONLY** source of truth to execute and track 
   - **Result**: The north-star mechanism works — the agent self-selects its body + app knowledge from the goal and drives real WhatsApp to a delivered message. The plan's objective is met; the live run surfaced one real, honest defect (phone clear gesture) that's now first-priority follow-up.
 
 - [x] **Step 4.2**: Docs
-  - **Implementation Log**: [docs/context-index.md](../docs/context-index.md): split the Bodies line and added an **Embodiment selection ([ADR-006])** Quick-fact — `run(goal)` self-selects `{device, profiles}` from `profiles/index.md` or answers directly (`device=None`); root→body map; one body per run; explicit args override; `load_profiles` merges. ADR-006 authored during planning. Full prose sync of architecture-overview / agent-loop-flow stays on the existing doc-sync tech debt.
+  - **Implementation Log**: [docs/context-index.md](../../docs/context-index.md): split the Bodies line and added an **Embodiment selection ([ADR-006])** Quick-fact — `run(goal)` self-selects `{device, profiles}` from `profiles/index.md` or answers directly (`device=None`); root→body map; one body per run; explicit args override; `load_profiles` merges. ADR-006 authored during planning. Full prose sync of architecture-overview / agent-loop-flow stays on the existing doc-sync tech debt.
   - **Testing Log**: n/a (docs).
   - **Success Criteria**: PASS — context-index reflects the new startup behavior + links ADR-006.
   - **Tech Debts**: architecture-overview.md / agent-loop-flow.md prose not yet synced (existing doc-sync debt).
@@ -390,7 +390,7 @@ I have to use this document as my **ONLY** source of truth to execute and track 
 *Filled by procedure Step 16 (delegated to `/analyze-code-quality` in embedded mode) after all execution phases are complete. **Static** review — answers "is the code clean?".*
 
 - **Scope**: `profiles.py`, `brain/client.py`, `agent/loop.py`, `test_profiles.py`, `brain/test_embodiment.py`, `agent/test_run_selection.py`, `profiles/index.md`, `profiles/linux/profile.md`, `docs/context-index.md`, `docs/adr/2026-07-17-embodiment-selection.md`. Reconciled vs `git status --short`: exact match; the only diff-not-in-scope file is this plan (the audit doc) — correctly excluded.
-- **Quality Standard**: [docs/standards/quality-standard.md](../docs/standards/quality-standard.md) found — 9 dimensions applied. **Strong passes**: Dim 1 (error handling — `_structured_with_fallback` retries + escapes to backup + records error bodies; `_make_device` wraps failures as clear `RuntimeError`, no substitution; stdout reconfigured utf-8-safe FIRST); Dim 6 (no stray prints/TODOs/commented code; ruff clean); Dim 7 (snake_case, module-per-role, co-located model-free `test_*.py`); **Dim 9 ★** (picker + answerer use `response_format json_schema` + Pydantic validation via `structured.py`, strict:false, NO tool-calling — fully compliant). Dims 2/3 N/A (no UI). ruff clean on all Python in scope.
+- **Quality Standard**: [docs/standards/quality-standard.md](../../docs/standards/quality-standard.md) found — 9 dimensions applied. **Strong passes**: Dim 1 (error handling — `_structured_with_fallback` retries + escapes to backup + records error bodies; `_make_device` wraps failures as clear `RuntimeError`, no substitution; stdout reconfigured utf-8-safe FIRST); Dim 6 (no stray prints/TODOs/commented code; ruff clean); Dim 7 (snake_case, module-per-role, co-located model-free `test_*.py`); **Dim 9 ★** (picker + answerer use `response_format json_schema` + Pydantic validation via `structured.py`, strict:false, NO tool-calling — fully compliant). Dims 2/3 N/A (no UI). ruff clean on all Python in scope.
 - **Findings**:
 
 | # | Severity | File | Issue | Fix Options |

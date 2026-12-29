@@ -60,4 +60,4 @@ Builds on both. [ADR-002](2026-07-15-device-interface.md) gives the swappable bo
 
 ---
 
-**Full context**: [High Wizard plan](../../plans/2026-07-17-bryes-agent-self-select-embodiment.md)
+**Full context**: [High Wizard plan](../../plans/completed/2026-07-17-bryes-agent-self-select-embodiment.md)

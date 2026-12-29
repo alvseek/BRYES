@@ -50,7 +50,7 @@ Let an agent outside BRYES drive the screen with primitives: list the windows, t
 - [core-plan.md](core-plan.md) - the council; R11 is this plan's scope
 - [SP-4-profiles.md](SP-4-profiles.md) - the vocabulary this surface serves
 - [contracts/action-contract.schema.json](contracts/action-contract.schema.json) - the verb and field names the `act` call passes through
-- [api/server.py](../../api/server.py) - the task API whose shape this mirrors
+- [api/server.py](../../../api/server.py) - the task API whose shape this mirrors
 
 ### **SUCCESS CRITERIA**
 - [ ] `GET /windows` lists every visible top-level window with a stable id, title, rect and foreground flag

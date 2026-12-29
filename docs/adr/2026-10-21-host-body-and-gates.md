@@ -89,4 +89,4 @@ the hard way on 2026-10-21.
 
 ---
 
-**Full context**: [High Wizard plan](../plans/2026-10-20-bryes-host-body.md)
+**Full context**: [High Wizard plan](../../plans/completed/2026-10-20-bryes-host-body.md)
