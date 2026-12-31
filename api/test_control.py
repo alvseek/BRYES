@@ -204,6 +204,29 @@ def test_reservation():
     print("PASS: one task holds the input, others are refused, and it ends by release")
 
 
+def test_the_first_input_of_a_task():
+    control, _ = make()
+    control.begin_input()
+    assert "input_begun" not in control.snapshot(), "nobody holds the reservation"
+    task = control.reserve("joro")
+    assert control.snapshot()["input_begun"] is False
+    control.begin_input()                            # admitted before the reservation, still running
+    control.begin_input("other")
+    assert control.snapshot()["input_begun"] is False, "somebody else's input"
+    control.begin_input(task)
+    assert control.snapshot()["input_begun"] is True
+    control.stop()
+    assert control.snapshot()["input_begun"] is True
+    control.resume()
+    assert control.snapshot()["input_begun"] is True, "a pause does not make it new"
+    control.release(task)
+    assert "input_begun" not in control.snapshot()
+    control.reserve("second")
+    control.begin_input(task)
+    assert control.snapshot()["input_begun"] is False, "the next task begins anew"
+    print("PASS: it is known whether the task that holds the input has begun to use it")
+
+
 class FakeWatch:
     """The input listener's switch, and its three callbacks to call by hand."""
 

@@ -21,7 +21,8 @@ by description, and acts at a pixel; BRYES does as it is told and reports what i
   GET  /series/<id>/gif[?width=640]       -> GIF at the real speed (202 and JSON while running)
   DELETE /series/<id>                     -> {deleted}
   GET  /profiles?path=<a/b>               -> {path, visual, operating}
-  GET  /control                           -> {state, look_needed, quiet_until?, owner?}
+  GET  /control                           -> {state, look_needed, quiet_until?, owner?,
+                                              input_begun?}
   POST /stop, /resume, /takeover          -> the same
   POST /task     {owner, pid?, session?}  -> {task_id}
   DELETE /task/<task_id>                  -> {released}
@@ -535,6 +536,7 @@ def make_app(device_factory=None, locator=None, window_lister=None, frame_provid
             x1, y1, x2, y2 = win["rect"]
             x, y = pos if pointer_in_rect(pos, win["rect"]) else (
                 (x1 + x2) // 2, (y1 + y2) // 2)
+            control.begin_input(task_id)
             try:
                 device_call(device.act, {"type": "hover", "x": x - left, "y": y - top})
             except Interrupted as exc:
@@ -648,6 +650,7 @@ def make_app(device_factory=None, locator=None, window_lister=None, frame_provid
                         if signal.wait(action["miliseconds"] / 1000):
                             raise Interrupted
                     else:
+                        control.begin_input(task_id)
                         try:
                             device.act(action)
                         finally:

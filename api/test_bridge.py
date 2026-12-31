@@ -842,6 +842,37 @@ def test_task_routes():
     print("PASS: one task holds the input, by its id, until it is released")
 
 
+def test_control_tells_when_a_task_begins_its_input():
+    raising = {"window": "0x1a", "raise": True}
+    for path, body in (("/act", KEY), ("/act", {"window": "0x1a", "actions": [KEY_ONLY]}),
+                       ("/screenshot", raising)):
+        c, device, hands = shared()
+        assert "input_begun" not in c.get("/control").get_json()
+        task = c.post("/task", json={"owner": "joro"}).get_json()["task_id"]
+
+        def begun(c=c):
+            return c.get("/control").get_json()["input_begun"]
+
+        assert c.get("/screenshot?window=0x1a").status_code == 200
+        delay = {"window": "0x1a", "type": "delay", "miliseconds": 0, "task_id": task}
+        assert c.post("/act", json=delay).status_code == 200
+        assert c.post("/act", json=KEY).status_code == 409
+        assert c.post("/act", json={**KEY, "type": "nonsense", "task_id": task}).status_code == 400
+        assert begun() is False, "looking, waiting and refused requests are no input"
+
+        seen = []
+        act = device.act
+        device.act = lambda action, act=act, seen=seen, begun=begun: (seen.append(begun()), act(action))
+        with patch.object(Interrupt, "wait", lambda *_: False):
+            assert c.post(path, json={**body, "task_id": task}).status_code == 200
+        assert seen == [True], "it is known before the input goes out"
+        assert begun() is True
+        c.delete(f"/task/{task}")
+        c.post("/task", json={"owner": "second"})
+        assert begun() is False
+    print("PASS: /control tells whether the reserving task has begun its input")
+
+
 def test_a_lost_listener_stops_the_batch():
     c, device, hands = shared()
     hands.watch.after_action = hands.watch.lost

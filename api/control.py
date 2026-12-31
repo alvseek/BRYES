@@ -116,6 +116,7 @@ class Control:
         self._quiet_until = None
         self._look_needed = False
         self._reservation = None
+        self._input_begun = False    # by the task that holds the reservation
 
     # ---- the state, always called with the lock held -------------------------------------
     def _pause(self, state):
@@ -176,6 +177,7 @@ class Control:
             if self._reservation:
                 raise TaskHeld(self._reservation.owner)
             self._reservation = Reservation(uuid.uuid4().hex, owner, pid, session)
+            self._input_begun = False
             return self._reservation.task_id
 
     def release(self, task_id):
@@ -210,6 +212,12 @@ class Control:
                 raise LookNeeded()
             return self._interrupt
 
+    def begin_input(self, task_id=None):
+        """Call right before each action. Only the holder's own input counts as the start of its use."""
+        with self._lock:
+            if self._reservation and self._reservation.task_id == task_id:
+                self._input_begun = True
+
     def look_started(self):
         """Call before a capture; give the result to `look_finished` once it succeeded."""
         with self._lock:
@@ -231,6 +239,7 @@ class Control:
                 out["quiet_until"] = self._quiet_until
             if self._reservation:
                 out["owner"] = self._reservation.owner
+                out["input_begun"] = self._input_begun
             return out
 
 

@@ -67,7 +67,10 @@ The person at the desk and the agent use the same mouse and keyboard
 A **reservation** keeps the input for one whole task. `POST /task` returns a `task_id`; while it lasts,
 `/act` and captures with `raise` must carry that `task_id` or they answer 409 with the `owner`. With
 nothing reserved, requests without a `task_id` work as they always did; one that names an ended task is
-refused. It has no timer and ends when:
+refused. While it lasts, `/control` names the `owner`, and `input_begun` tells whether that task has begun
+to use the mouse or keyboard: false until its first action, also one that only brings a window forward,
+and then true until the reservation ends. Looking and a `delay` are no input. A reservation has no timer
+and ends when:
 
 - it is released with `DELETE /task/<task_id>`;
 - the process in `pid` ends (noticed within about a second); or
@@ -174,7 +177,7 @@ after selection, so refresh and verify the target rather than relying on a retry
 | GET | `/series/<id>/pictures/<number>` | Get one picture at full size. | PNG with the `X-Bryes-*` mapping headers, so its points can be used in `/act`. |
 | GET | `/series/<id>/gif?width=640` | Make a GIF that plays at the real speed and loops. | GIF (`image/gif`), with the header `X-Bryes-Ended-Early` and the reason when the series ended early. HTTP `202` with the JSON above while the series runs; `400`: an invalid width, or the GIF would be too large; `409`: it ended without a picture. |
 | DELETE | `/series/<id>` | End the series if it runs, and remove its pictures. | JSON: `deleted`. |
-| GET | `/control` | Read who may use the input; see [Sharing the desktop](#sharing-the-desktop). | JSON: `state`, `look_needed`, and when they apply `quiet_until` and `owner`. |
+| GET | `/control` | Read who may use the input; see [Sharing the desktop](#sharing-the-desktop). | JSON: `state`, `look_needed`, and when they apply `quiet_until`, `owner` and, with an owner, `input_begun`. |
 | POST | `/stop`, `/takeover`, `/resume` | Halt all input; give it to the user; accept it again. No body, no reservation needed. `/takeover` leaves a stop in place. | The same JSON as `/control`. HTTP `403`: the request came from a web page. |
 | POST | `/task` | Reserve the input for one task: `{"owner":"Joro: fill in the form","pid":1234,"session":"<id>"}`. `owner` is required and shown to others. `pid` is the agent's process, `session` its session id. | JSON: `task_id`. HTTP `400`: invalid field, or no such process; `409`: held already, with its `owner`, or the input listener cannot start. |
 | DELETE | `/task/<task_id>` | Release the reservation. | JSON: `released`. HTTP `404`: it holds nothing (any more). |
